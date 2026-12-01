@@ -15,7 +15,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          # Node 22 的 node:test IPC 偶发 "Unable to deserialize cloned data"；24.22.1 已验证稳定
+          node-version: 24.22.1
           cache: 'npm'
       # 颜色门禁是 Python 脚本：ubuntu runner 只有 python3
       - uses: actions/setup-python@v7
