@@ -18,7 +18,8 @@ import {
     PREVIEW_BUTTON_CLASS,
     PREVIEW_COVER_CLASS,
     PREVIEW_COVER_ATTR,
-    pauseAllPreviewVideos
+    pauseAllPreviewVideos,
+    shouldRestorePreviewFullscreen
 } from './video-preview-pure'
 const logger = new LoggerService('VideoPreview')
 /**
@@ -105,6 +106,10 @@ interface PreviewState {
     guardBoundFrame: HTMLIFrameElement | null
     /** 关闭后复检播放状态的定时器（播放器可能自行恢复播放） */
     pauseRecheckTimer: ReturnType<typeof setTimeout> | null
+    /** 已绑定 fullscreenchange 的文档（换文档要重绑） */
+    fullscreenDoc: Document | null
+    /** 退出浏览器全屏后恢复网页全屏的定时器 */
+    fullscreenRestoreTimer: ReturnType<typeof setTimeout> | null
     /** 待处理的「新增节点」队列（增量扫描用） */
     pendingRoots: Set<Element>
     /** 合并窗口的定时器 */
@@ -126,6 +131,8 @@ const state: PreviewState = {
     playGuardDoc: null,
     guardBoundFrame: null,
     pauseRecheckTimer: null,
+    fullscreenDoc: null,
+    fullscreenRestoreTimer: null,
     pendingRoots: new Set<Element>(),
     flushTimer: null
 }
@@ -546,6 +553,42 @@ const pausePreviewPlayback = (): void => {
  * 只靠事件在异常路径（事件没到、播放器自己又播起来）下会漏。
  * 同源播放页可直达其文档；跨源兜底播放器读不到文档，仍由 pausePreviewPlayback 卸载 iframe。
  */
+/**
+ * 退出浏览器全屏后，把播放器重新拉回「网页全屏」
+ *
+ * B 站退出浏览器全屏时会顺带退出自己的网页全屏；不恢复就退回播放页默认版式。
+ * 进入成功与否都补一次预览样式（幂等），失败时再等一拍重试一次，覆盖异步还原顺序。
+ */
+const restorePreviewFullscreen = async (frame: HTMLIFrameElement): Promise<void> => {
+    const doc = frame.contentDocument
+    if (!doc || state.frame !== frame || !isPreviewDialogOpen()) return
+    await enterPlayerWebFullscreen(doc)
+    applyPreviewPlayerStyle(doc)
+    if (!isPreviewDialogOpen() || state.frame !== frame) return
+    const playerSelector = elementSelectors.CSS('player')
+    const player = playerSelector ? doc.querySelector(playerSelector) : null
+    if (player && isPlayerFilled(doc, player)) return
+    await sleep(600)
+    if (!isPreviewDialogOpen() || state.frame !== frame || frame.contentDocument !== doc) return
+    await enterPlayerWebFullscreen(doc)
+    applyPreviewPlayerStyle(doc)
+}
+/** 监听 iframe 文档的全屏状态：只在「退出全屏且弹窗还开着」时恢复 */
+const bindFullscreenRestore = (frame: HTMLIFrameElement, doc: Document): void => {
+    if (state.fullscreenDoc === doc) return
+    state.fullscreenDoc = doc
+    const onFullscreenChange = (): void => {
+        if (!shouldRestorePreviewFullscreen(doc.fullscreenElement, isPreviewDialogOpen())) return
+        if (state.frame !== frame) return
+        if (state.fullscreenRestoreTimer) clearTimeout(state.fullscreenRestoreTimer)
+        state.fullscreenRestoreTimer = setTimeout(() => {
+            state.fullscreenRestoreTimer = null
+            void restorePreviewFullscreen(frame)
+        }, 350)
+    }
+    doc.addEventListener('fullscreenchange', onFullscreenChange)
+    doc.addEventListener('webkitfullscreenchange', onFullscreenChange)
+}
 const guardPreviewPlaybackWhileHidden = (): void => {
     const frame = state.frame
     if (!frame) return
@@ -553,6 +596,7 @@ const guardPreviewPlaybackWhileHidden = (): void => {
         const doc = frame.contentDocument
         if (!doc || doc === state.playGuardDoc) return
         state.playGuardDoc = doc
+        bindFullscreenRestore(frame, doc)
         doc.addEventListener('play', (event: Event) => {
             if (state.frame !== frame || isPreviewDialogOpen()) return
             const media = event.target as HTMLMediaElement | null
@@ -566,6 +610,7 @@ const guardPreviewPlaybackWhileHidden = (): void => {
     if (state.guardBoundFrame !== frame) {
         state.guardBoundFrame = frame
         state.playGuardDoc = null
+        state.fullscreenDoc = null
         frame.addEventListener('load', bind)
     }
     bind()
@@ -584,6 +629,10 @@ const resumePreviewPlaybackIfPausedByHide = (): void => {
 const openVideoPreview = async (bvid: string, title: string): Promise<void> => {
     if (!bvid) return
     clearPauseRecheck()
+    if (state.fullscreenRestoreTimer) {
+        clearTimeout(state.fullscreenRestoreTimer)
+        state.fullscreenRestoreTimer = null
+    }
     state.bvid = bvid
     state.usingFallback = false
     const dialog = openAdjustmentDialog({
@@ -754,6 +803,11 @@ export const destroyVideoPreviewFeature = (): void => {
     state.closeBoundRoot = null
     state.guardBoundFrame = null
     state.playGuardDoc = null
+    state.fullscreenDoc = null
+    if (state.fullscreenRestoreTimer) {
+        clearTimeout(state.fullscreenRestoreTimer)
+        state.fullscreenRestoreTimer = null
+    }
     state.loading = false
     state.pausedByHide = false
     document.querySelectorAll(`.${PREVIEW_BUTTON_CLASS}`).forEach(el => el.remove())

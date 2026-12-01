@@ -46,6 +46,16 @@ export const buildPreviewUrl = (template: string, bvid: string): string => {
 /** 视频标题兜底文案（卡片标题取不到时用） */
 export const FALLBACK_PREVIEW_TITLE = '视频预览'
 /**
+ * 浏览器全屏退出后是否需要恢复预览版式
+ *
+ * 进入全屏时（fullscreenElement 非空）不打扰 B 站；只有退出全屏且预览弹窗仍开着，
+ * 才需要重新进入「网页全屏」，否则播放器会退回播放页默认版式、撑不满弹窗。
+ */
+export const shouldRestorePreviewFullscreen = (
+    fullscreenElement: Element | null | undefined,
+    dialogOpen: boolean
+): boolean => dialogOpen && !fullscreenElement
+/**
  * 暂停文档里**所有** video，返回原本是否有正在播放的
  *
  * B 站播放器可能同时挂多个媒体元素（主视频、广告、悬浮预览），只暂停第一个会漏。

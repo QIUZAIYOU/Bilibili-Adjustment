@@ -11,7 +11,8 @@ import {
     buildPreviewUrl,
     extractPreviewBvid,
     normalizePreviewTitle,
-    pauseAllPreviewVideos
+    pauseAllPreviewVideos,
+    shouldRestorePreviewFullscreen
 } from '@/features/video-preview/video-preview-pure'
 import { getTemplates } from '@/shared/templates'
 import { videoPreviewStyles } from '@/shared/styles/video-preview'
@@ -20,6 +21,12 @@ import { videoPreviewStyles } from '@/shared/styles/video-preview'
  *
  * 这些判据决定了「哪些卡片能预览」「弹窗里加载哪个地址」，出错就是整个功能不工作，故单独钉住。
  */
+test('全屏退出判定：只有退出全屏且弹窗打开才恢复预览版式', () => {
+    const element = { tagName: 'VIDEO' } as unknown as Element
+    assert.equal(shouldRestorePreviewFullscreen(null, true), true)
+    assert.equal(shouldRestorePreviewFullscreen(element, true), false, '进入全屏时不要干扰 B 站')
+    assert.equal(shouldRestorePreviewFullscreen(null, false), false, '弹窗关闭后不恢复')
+})
 test('pauseAllPreviewVideos：暂停文档里所有 video，并报告原本是否有在播', () => {
     const dom = new JSDOM('<!DOCTYPE html><body><video></video><video></video></body>')
     const doc = dom.window.document
