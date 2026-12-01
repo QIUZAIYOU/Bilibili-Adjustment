@@ -1251,5 +1251,30 @@ function generateBilibiliAdjustmentStyle () {
             background-size: 400% 100%;
             animation: adj-loading-sweep 1.4s ease-in-out infinite;
         }
+        /* ========== 设置入口的功能级更新角标 ========== */
+        /* 首页悬浮按钮、视频/番剧/动态页侧栏按钮共用；伪元素不挡点击，颜色走主题 token */
+        .adj-palette-settings-btn,
+        .bili-adjustment-icon.settings {
+            position: relative;
+            overflow: visible;
+        }
+        .adj-palette-settings-btn.adj-has-feature-update::after,
+        .bili-adjustment-icon.settings.adj-has-feature-update::after {
+            content: '!';
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: var(--adj-danger);
+            color: var(--adj-text-strong);
+            font-size: 9px;
+            font-weight: 700;
+            line-height: 12px;
+            text-align: center;
+            pointer-events: none;
+            transform: translate(35%, -35%);
+        }
     `.replace(/\s+/g, ' ').trim()
 }

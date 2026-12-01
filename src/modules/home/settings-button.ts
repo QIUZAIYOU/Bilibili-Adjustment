@@ -11,6 +11,7 @@
  */
 import { elementSelectors } from '@/shared/element-selectors'
 import { getTemplates } from '@/shared/templates'
+import { bindSettingsUpdateBadge, syncSettingsUpdateBadge } from '@/features/update-badge'
 import { addEventListenerToElement, createElementAndInsert } from '@/utils/common'
 /** 按钮类名（样式在 shared/styles/home-page.js，幂等复用也按它判断） */
 export const HOME_SETTINGS_BUTTON_CLASS = 'adj-palette-settings-btn'
@@ -23,7 +24,11 @@ export const insertHomeSettingsButton = (onClick: () => void): HTMLElement | nul
     const wrap = elementSelectors.get('homePaletteButtonWrap')
     if (!wrap) return null
     const existing = wrap.querySelector(`.${HOME_SETTINGS_BUTTON_CLASS}`)
-    if (existing) return existing as HTMLElement
+    if (existing) {
+        bindSettingsUpdateBadge()
+        syncSettingsUpdateBadge(existing)
+        return existing as HTMLElement
+    }
     // 放第一位：B 站自己的「稍后再看」也在首位，用户视线自上而下第一个就是设置入口
     const button = createElementAndInsert(getTemplates.homeSettingsButton, wrap, 'prepend') as HTMLElement | null
     if (!button) return null
@@ -34,6 +39,8 @@ export const insertHomeSettingsButton = (onClick: () => void): HTMLElement | nul
         event.stopPropagation()
         onClick()
     })
+    bindSettingsUpdateBadge()
+    syncSettingsUpdateBadge(button)
     return button
 }
 /** 移除已插入的设置按钮（关闭/卸载时清理） */

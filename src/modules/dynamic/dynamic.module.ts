@@ -6,6 +6,7 @@ import { elementSelectors } from '@/shared/element-selectors'
 import { EVENT_NAMES } from '@/shared/constants'
 import { createElementAndInsert, addEventListenerToElement, executeFunctionsSequentially, insertStyleToDocument, sanitizeHttpUrl } from '@/utils/common'
 import { waitForCondition } from '@/utils/dom-wait'
+import { bindSettingsUpdateBadge, syncSettingsUpdateBadge } from '@/features/update-badge'
 import { regexps } from '@/shared/regexps'
 import { getTemplates } from '@/shared/templates'
 import { dynamicStyles } from '@/shared/styles/dynamic-page'
@@ -14,7 +15,8 @@ const logger = new LoggerService('DynamicModule')
 const settingsComponent = new SettingsDialogHost()
 /** 动态模块实例上下文（本对象字段 + 展开的 commentEnhanceFeatures） */
 interface DynamicModuleContext {
-    name: string    userConfigs: Record<string, unknown>
+    name: string
+    userConfigs: Record<string, unknown>
     _cleanup: Array<() => void>
     _dynamicSidebarButtonInserted?: boolean
     preFunctions: () => Promise<void>
@@ -26,7 +28,8 @@ interface DynamicModuleContext {
     handleLoadComments: () => void
 }
 export default {
-    name: 'dynamic',    ...commentEnhanceFeatures,
+    name: 'dynamic',
+    ...commentEnhanceFeatures,
     async install (this: DynamicModuleContext): Promise<void> {
         this._cleanup = []
         this._cleanup.push(eventBus.on(EVENT_NAMES.APP_READY, async () => {
@@ -95,7 +98,9 @@ export default {
             if (this._dynamicSidebarButtonInserted) return true
             const dynamicSidebar = elementSelectors.get('dynamicSidebar')
             if (!dynamicSidebar) return false
-            const dynamicSettingsOpenButton = createElementAndInsert(getTemplates.dynamicSettingsOpenButton, dynamicSidebar, 'prepend')
+            const dynamicSettingsOpenButton = createElementAndInsert(getTemplates.dynamicSettingsOpenButton, dynamicSidebar, 'prepend') as Element
+            bindSettingsUpdateBadge()
+            syncSettingsUpdateBadge(dynamicSettingsOpenButton)
             const cleanup = addEventListenerToElement(dynamicSettingsOpenButton, 'click', async () => {
                 await settingsComponent.openSettings()
             })

@@ -196,3 +196,21 @@ test('旧版本留下的错序头像，在「已存在就跳过插入」分支�
     assert.equal(ourButtonKeys()[0], 'up')
     for (const key of ['locate', 'settings', 'up', 'skip']) assert.equal(countButtons(key), 1, key + ' 不应重复')
 })
+test('有功能级更新时侧栏设置按钮带角标类，更新消失后移除', async () => {
+    document.body.innerHTML = ''
+    makeSidenav()
+    const { updateService } = await import('@/services/update.service')
+    const original = updateService.getPendingUpdateVersion
+    const context = makeContext()
+    try {
+        updateService.getPendingUpdateVersion = () => '9.0.0'
+        await context.insertSideFloatNavToolsButtons()
+        const settings = document.querySelector('.bili-adjustment-icon.settings') as HTMLElement
+        assert.equal(settings.classList.contains('adj-has-feature-update'), true)
+        updateService.getPendingUpdateVersion = () => ''
+        await context.insertSideFloatNavToolsButtons()
+        assert.equal(settings.classList.contains('adj-has-feature-update'), false)
+    } finally {
+        updateService.getPendingUpdateVersion = original
+    }
+})

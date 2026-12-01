@@ -5,6 +5,7 @@ import { videoStyles } from '@/shared/styles/video-page'
 import { biliApis } from '@/shared/bili-apis'
 import { SubtitleAvailabilityCache } from '@/shared/subtitle-availability'
 import { STORAGE_KEYS } from '@/shared/constants'
+import { bindSettingsUpdateBadge, syncSettingsUpdateBadge } from '@/features/update-badge'
 import { getTemplates } from '@/shared/templates'
 import { queryTemplateTextField } from '@/shared/templates/buttons'
 import { sleep, createElementAndInsert, addEventListenerToElement, insertStyleToDocument, documentScrollTo, getElementOffsetToDocument, sanitizeHttpUrl } from '@/utils/common'
@@ -381,6 +382,8 @@ export const uiButtonsFeatures = {
             skip: existingSkipButton,
             fishpond: existingFishPondButton
         } = snapshot.present
+        bindSettingsUpdateBadge()
+        syncSettingsUpdateBadge(existingSettingsButton)
         // 自愈：旧版本（或首次插入时侧栏还没渲染出真实按钮）插的按钮可能没带 scope，
         // 走「已存在就跳过」分支时补一次，用户刷新/看护触发即可恢复卡片样式
         if (isVideoPage) {
@@ -472,6 +475,7 @@ export const uiButtonsFeatures = {
                 })
             }
         }
+        syncSettingsUpdateBadge(existingSettingsButton ?? videoSettingsOpenButton)
         // 头像虽然最后插入，但异步的「片段」/「鱼塘」可能已经插到它上面：插完再校正一次顺序
         if (isVideoPage) enforceUpButtonFirst(floatNav)
         // 自检：不假设插入一定落在预期位置，直接数一遍文档 —— 还有重复就再清一轮，
