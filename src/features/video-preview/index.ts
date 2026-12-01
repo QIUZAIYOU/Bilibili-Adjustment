@@ -108,8 +108,8 @@ interface PreviewState {
     pauseRecheckTimer: ReturnType<typeof setTimeout> | null
     /** 已绑定 fullscreenchange 的文档（换文档要重绑） */
     fullscreenDoc: Document | null
-    /** 退出浏览器全屏后恢复网页全屏的定时器 */
-    fullscreenRestoreTimer: ReturnType<typeof setTimeout> | null
+    /** 恢复流程进行中（一次退出可能触发多个全屏事件，避免重复点击） */
+    restoreInFlight: boolean
     /** 待处理的「新增节点」队列（增量扫描用） */
     pendingRoots: Set<Element>
     /** 合并窗口的定时器 */
@@ -132,7 +132,7 @@ const state: PreviewState = {
     guardBoundFrame: null,
     pauseRecheckTimer: null,
     fullscreenDoc: null,
-    fullscreenRestoreTimer: null,
+    restoreInFlight: false,
     pendingRoots: new Set<Element>(),
     flushTimer: null
 }
@@ -427,7 +427,7 @@ const isPlayerFilled = (doc: Document, player?: Element | null): boolean => {
  * 控制条是**悬停后才渲染**的，所以先合成一次鼠标进入，再轮询「网页全屏」按钮；进不去也不影响播放
  * （用户可自己点那个按钮），只是画面尺寸会退回播放页默认版式。
  */
-const enterPlayerWebFullscreen = async (doc: Document): Promise<boolean> => {
+const enterPlayerWebFullscreen = async (doc: Document, options: { waitForLayout?: boolean } = {}): Promise<boolean> => {
     const buttonSelector = elementSelectors.CSS('playerWebFullscreenButton')
     const playerSelector = elementSelectors.CSS('player')
     const player = playerSelector ? doc.querySelector(playerSelector) : null
@@ -438,15 +438,18 @@ const enterPlayerWebFullscreen = async (doc: Document): Promise<boolean> => {
         logger.debug('视频预览丨已在网页全屏，无需再次进入')
         return true
     }
-    player.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-    player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
-    const deadline = Date.now() + WEB_FULLSCREEN_BUTTON_TIMEOUT_MS
-    let button: HTMLElement | null = null
-    while (Date.now() < deadline && !button) {
-        button = doc.querySelector(buttonSelector) as HTMLElement | null
-        if (!button) {
-            player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
-            await sleep(200)
+    // 快路径：退出浏览器全屏后控制条通常还在，按钮已存在就直接点，跳过 hover 与轮询
+    let button = doc.querySelector(buttonSelector) as HTMLElement | null
+    if (!button) {
+        player.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+        player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+        const deadline = Date.now() + WEB_FULLSCREEN_BUTTON_TIMEOUT_MS
+        while (Date.now() < deadline && !button) {
+            button = doc.querySelector(buttonSelector) as HTMLElement | null
+            if (!button) {
+                player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+                await sleep(200)
+            }
         }
     }
     if (!button) {
@@ -454,6 +457,7 @@ const enterPlayerWebFullscreen = async (doc: Document): Promise<boolean> => {
         return false
     }
     button.click()
+    if (options.waitForLayout === false) return true
     await sleep(400)
     // 用几何验证是否真的铺满了（不依赖 B 站的态类名）
     if (isPlayerFilled(doc, player)) {
@@ -557,21 +561,39 @@ const pausePreviewPlayback = (): void => {
  * 退出浏览器全屏后，把播放器重新拉回「网页全屏」
  *
  * B 站退出浏览器全屏时会顺带退出自己的网页全屏；不恢复就退回播放页默认版式。
- * 进入成功与否都补一次预览样式（幂等），失败时再等一拍重试一次，覆盖异步还原顺序。
+ * 点击发生在 fullscreenchange 的同一任务里（无固定延迟），随后用一个动画帧 + 120ms 兜底修正，
+ * 只有第一次点击被 B 站异步还原覆盖时才需要第二次。
  */
 const restorePreviewFullscreen = async (frame: HTMLIFrameElement): Promise<void> => {
-    const doc = frame.contentDocument
-    if (!doc || state.frame !== frame || !isPreviewDialogOpen()) return
-    await enterPlayerWebFullscreen(doc)
-    applyPreviewPlayerStyle(doc)
-    if (!isPreviewDialogOpen() || state.frame !== frame) return
-    const playerSelector = elementSelectors.CSS('player')
-    const player = playerSelector ? doc.querySelector(playerSelector) : null
-    if (player && isPlayerFilled(doc, player)) return
-    await sleep(600)
-    if (!isPreviewDialogOpen() || state.frame !== frame || frame.contentDocument !== doc) return
-    await enterPlayerWebFullscreen(doc)
-    applyPreviewPlayerStyle(doc)
+    if (state.restoreInFlight) return
+    state.restoreInFlight = true
+    try {
+        let doc = frame.contentDocument
+        if (!doc || state.frame !== frame || !isPreviewDialogOpen()) return
+        await enterPlayerWebFullscreen(doc, { waitForLayout: false })
+        applyPreviewPlayerStyle(doc)
+        const view = doc.defaultView
+        await new Promise<void>(resolve => {
+            if (view?.requestAnimationFrame) view.requestAnimationFrame(() => resolve())
+            else resolve()
+        })
+        if (!isPreviewDialogOpen() || state.frame !== frame) return
+        doc = frame.contentDocument
+        const playerSelector = elementSelectors.CSS('player')
+        const player = doc && playerSelector ? doc.querySelector(playerSelector) : null
+        if (!doc || !player || isPlayerFilled(doc, player)) return
+        await enterPlayerWebFullscreen(doc, { waitForLayout: false })
+        applyPreviewPlayerStyle(doc)
+        await sleep(120)
+        if (!isPreviewDialogOpen() || state.frame !== frame || frame.contentDocument !== doc) return
+        const retryPlayer = playerSelector ? doc.querySelector(playerSelector) : null
+        if (retryPlayer && !isPlayerFilled(doc, retryPlayer)) {
+            await enterPlayerWebFullscreen(doc, { waitForLayout: false })
+            applyPreviewPlayerStyle(doc)
+        }
+    } finally {
+        state.restoreInFlight = false
+    }
 }
 /** 监听 iframe 文档的全屏状态：只在「退出全屏且弹窗还开着」时恢复 */
 const bindFullscreenRestore = (frame: HTMLIFrameElement, doc: Document): void => {
@@ -580,11 +602,8 @@ const bindFullscreenRestore = (frame: HTMLIFrameElement, doc: Document): void =>
     const onFullscreenChange = (): void => {
         if (!shouldRestorePreviewFullscreen(doc.fullscreenElement, isPreviewDialogOpen())) return
         if (state.frame !== frame) return
-        if (state.fullscreenRestoreTimer) clearTimeout(state.fullscreenRestoreTimer)
-        state.fullscreenRestoreTimer = setTimeout(() => {
-            state.fullscreenRestoreTimer = null
-            void restorePreviewFullscreen(frame)
-        }, 350)
+        // 立即恢复：不排 350ms 定时器，避免用户看到「先缩回默认版式再放大」
+        void restorePreviewFullscreen(frame)
     }
     doc.addEventListener('fullscreenchange', onFullscreenChange)
     doc.addEventListener('webkitfullscreenchange', onFullscreenChange)
@@ -629,10 +648,6 @@ const resumePreviewPlaybackIfPausedByHide = (): void => {
 const openVideoPreview = async (bvid: string, title: string): Promise<void> => {
     if (!bvid) return
     clearPauseRecheck()
-    if (state.fullscreenRestoreTimer) {
-        clearTimeout(state.fullscreenRestoreTimer)
-        state.fullscreenRestoreTimer = null
-    }
     state.bvid = bvid
     state.usingFallback = false
     const dialog = openAdjustmentDialog({
@@ -804,10 +819,7 @@ export const destroyVideoPreviewFeature = (): void => {
     state.guardBoundFrame = null
     state.playGuardDoc = null
     state.fullscreenDoc = null
-    if (state.fullscreenRestoreTimer) {
-        clearTimeout(state.fullscreenRestoreTimer)
-        state.fullscreenRestoreTimer = null
-    }
+    state.restoreInFlight = false
     state.loading = false
     state.pausedByHide = false
     document.querySelectorAll(`.${PREVIEW_BUTTON_CLASS}`).forEach(el => el.remove())
