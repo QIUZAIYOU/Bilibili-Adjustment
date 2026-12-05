@@ -285,6 +285,10 @@ export class SettingsDialogHost {
             popover = document.getElementById(popoverId)
         }
         if (popover) popover.showPopover()
+        // 登录/大会员状态可能在页面存续期间变化，后台刷新一次；config:changed 会驱动 Vue 面板更新
+        void import('@/services/bilibili-account.service')
+            .then(module => module.refreshBilibiliAccountProfile())
+            .catch(error => logger.debug('账号状态刷新失败（已忽略）', error instanceof Error ? error.message : error))
     }
     async render (pageType: string | null): Promise<void> {
         try {
@@ -649,26 +653,29 @@ export class SettingsDialogHost {
      * 动作按钮（如黑名单「管理名单」）：只负责把对应面板打开，不碰配置
      */
     async handleActionClick (targetId: string, popover: SettingsPopover | null = null): Promise<void> {
-        if (targetId !== 'up_blocklist_enabled') return
+        const isSync = targetId === 'sync_enabled'
+        if (!isSync && targetId !== 'up_blocklist_enabled') return
         try {
-            const { openUpBlocklistPanel } = await import('@/features/up-blocklist')
+            const onClose = (): void => {
+                popover?.classList.remove('is-subdialog-open')
+                popover?.removeAttribute('inert')
+                const trigger = popover?.querySelector(`[data-action-for="${targetId}"]`) as HTMLElement | null
+                trigger?.focus()
+            }
             // 父弹窗保持打开、不销毁：关掉子弹窗后滚动位置/当前分组/输入草稿都还在。
-            // 遮罩由父弹窗那层共用（showOverlay:false），避免关闭子弹窗时遮罩闪一下。
             if (popover?.matches(':popover-open')) {
                 popover.classList.add('is-subdialog-open')
                 popover.setAttribute('inert', '')
             }
-            openUpBlocklistPanel({
-                showOverlay: false,
-                onClose: () => {
-                    popover?.classList.remove('is-subdialog-open')
-                    popover?.removeAttribute('inert')
-                    const trigger = popover?.querySelector('[data-action-for="up_blocklist_enabled"]') as HTMLElement | null
-                    trigger?.focus()
-                }
-            })
+            if (isSync) {
+                const { openAccountSyncPanel } = await import('@/features/account-sync')
+                openAccountSyncPanel({ showOverlay: false, onClose })
+            } else {
+                const { openUpBlocklistPanel } = await import('@/features/up-blocklist')
+                openUpBlocklistPanel({ showOverlay: false, onClose })
+            }
         } catch (error) {
-            logger.warn('设置弹窗丨黑名单面板打开失败', error instanceof Error ? error.message : error)
+            logger.warn('设置弹窗丨子面板打开失败', error instanceof Error ? error.message : error)
             popover?.classList.remove('is-subdialog-open')
             popover?.removeAttribute('inert')
         }

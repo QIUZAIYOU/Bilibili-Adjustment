@@ -1,17 +1,17 @@
 {
-    "version": "2026-12-01T12:23:37.480Z",
+    "version": "2026-12-04T17:58:47.144Z",
     "files": [
         {
             "name": "bilibili-adjustment.user.js",
-            "raw": 677653,
-            "gzip": 218614
+            "raw": 695212,
+            "gzip": 224758
         },
         {
             "name": "bilibili-adjustment.meta.js",
-            "raw": 12251,
-            "gzip": 5726
+            "raw": 12257,
+            "gzip": 5732
         }
     ],
-    "totalRaw": 689904,
-    "totalGzip": 224340
+    "totalRaw": 707469,
+    "totalGzip": 230490
 }

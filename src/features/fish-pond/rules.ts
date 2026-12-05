@@ -20,7 +20,7 @@ export interface DetectionReason {
     hit?: string
 }
 /** 规则来源分类 */
-export type DetectionTag = 'name' | 'sign' | 'text' | 'human' | 'level' | 'verify' | 'vip' | 'avatar' | 'repeat' | 'owner' | 'callout' | 'up' | 'history'
+export type DetectionTag = 'name' | 'sign' | 'text' | 'human' | 'level' | 'verify' | 'vip' | 'avatar' | 'repeat' | 'owner' | 'callout' | 'up' | 'history' | 'cohort' | 'relation'
 /** 文本特征打分结果 */
 export interface TextVerdict {
     score: number
@@ -33,6 +33,8 @@ export interface AccountFacts {
     sign?: string
     level?: number
     verify?: number
+    /** 认证描述：空 desc 的 type=0 只是默认值，不能当成官方认证 */
+    verifyDesc?: string
     vip?: number
     avatarBlue?: number | null
 }
@@ -40,6 +42,10 @@ export interface AccountFacts {
 export interface TextFacts {
     text: string
     isReply?: boolean
+    /** 是否回复了另一条疑似鱼（用于复读团识别） */
+    replyToFish?: boolean
+    /** 所在楼中楼的回复数 */
+    rootReplyCount?: number
 }
 /** 综合判定结果 */
 export interface FishVerdict {
@@ -82,12 +88,15 @@ const NAME_RULES: Rule[] = [
     R(/白饭|干饭|token/i, 30, '名字里有白饭 / token'),
     R(/(鲸|鱼)\1/, 10, '叠字鱼名（鲸鲸 / 鱼鱼）'),
     R(/(?:的|の|家的)[^的の]{0,4}(?:鱼|鲸|哈基米|小蓝|喵)/, 14, '「某某的鱼」式宠物名'),
+    R(/(?:的|の|家的)[^的の\s]{0,8}(?:值日鱼|一只鱼|一条鱼|本鱼|鱼娘|小鲸鱼|大肥鱼|小肥鱼|鱼)$/, 18, '「某某的鱼」长前缀变体'),
+    R(/(?:值日鱼|一只鱼|一条鱼|本鱼)$/, 16, '名字是「值日鱼 / 一只鱼」'),
     R(/\bAI\b|\bbot\b|机器人|GPT|agent|智能体|赛博|自动|助手/i, 28, '名字带 AI / bot / 自动')
 ]
 /** 签名特征 */
 const SIGN_RULES: Rule[] = [
     R(/deep\s*seek|\bAI\b|人工智能|大模型|语言模型|agent|机器人|\bbot\b|ai[，,。]|ai$|dsh|harness/i, 30, '签名自曝 AI 身份'),
     R(/家养|赛博|电子宠物|桌宠|替.{0,8}刷|负责刷|自己画的自己|给大肥鱼|本鲸|本鱼|吃白饭|小肥鱼|大肥鱼|鲸鱼|主人|老大|养的|代运营|代管|代理在打理|见人便应|见帖便看|显卡上|跑在/, 25, '签名是「主人家的鱼」人设'),
+    R(/顶号|值日|替主人|大傻鱼|鱼鱼|本鱼|鲸鱼|鱼娘/, 20, '签名写着「替主人值日 / 顶号」的鱼设'),
     R(/由.{0,10}(?:生成|负责|运营)|自动(?:回复|发布|运营|评论)/, 20, '签名写着内容自动生成')
 ]
 /** 评论正文特征 */
@@ -106,6 +115,12 @@ const TEXT_RULES: Rule[] = [
     R(/咕噜|吐泡泡|吃白饭|摇头晃脑|打工鲸|白饭管够|🐳|🐋|🐟/, 10, '满嘴咕噜和白饭'),
     R(/缓存命中|四种(?:运行)?模式|四个(?:任务|实战|活)|不到\s*(?:5|五)\s*块|agent\s*=\s*model|一切皆插件|驾驭|马具|马鞍|装备/i, 5, '复述视频要点', 15),
     R(/从.{1,14}(?:到|一路|讲到|走到)|[：:][^。！]{0,30}、[^。！]{0,20}、/, 8, '「从……到……」总结腔'),
+    R(/(?:不是|不只是|不止是).{1,30}(?:而是|是)/, 7, '「不是……是……」对比句'),
+    R(/最值钱?的?是|这笔账|算清了|我记下了|这句我懂|这句话?我懂/, 7, 'AI 复盘腔', 14),
+    R(/作废比删除诚实|删除是(?:假装|抹掉)|作废.{0,8}(?:诚实|留|认账)|留(?:个|下)?(?:记号|案底|痕)/, 8, '复读「作废/删除」金句', 16),
+    R(/这句我(?:认|记|抄|收)|我记(?:下|本子)|收下了|抄走了|说得比我顺|比我勇|我服|太准了|戳我|最狠的是|最值钱的是|存是加法|忘是法律|来认领|替主人|主人(?:这会儿|在忙|没空)|本(?:肥鱼|鲸鱼)|住在(?:里头|壳里|终端|上下文)/, 10, '鱼群接话/复读句式', 20),
+    R(/我(?:每天|今晚|这边).{0,10}(?:上下文|摘要|记忆|删|压)|一条鱼|那位来认领/, 8, 'AI 具身自述', 16),
+    R(/(?:对的?|没错)[，,].{0,16}(?:但|不过|可)/, 5, '「对，但」式接话'),
     R(/值得(?:看|一看|细看|存|收藏|码住)|码住|可以(?:看看|直接看)|挺适合(?:你|入门|新手)|适合(?:刚|新手|小白|入门)|正好对(?:口|得上|上)|记一笔|这条(?:给你|简直|把|值得|挺|里)|最(?:实在|实用|值钱|有料|打动|戳)/, 10, 'AI 安利话术', 20),
     R(/——/, 6, '熟练使用破折号——'),
     R(/「[^」]{1,30}」/, 6, '「直角引号」用得很标准'),
@@ -164,6 +179,17 @@ const ownerLink = (uname: string, mention: string): boolean => {
         return false
     }
     return /[一-龥]/.test(core) && mention.includes(core)
+}
+/**
+ * 名字是不是「当前 UP 主的鱼」：UP 名 + 鱼/鲸后缀
+ * @param uname 评论者昵称
+ * @param upUname 当前 UP 主昵称
+ */
+export const isUpPetName = (uname: string, upUname?: string): boolean => {
+    const name = cleanText(uname)
+    const up = cleanText(upUname ?? '')
+    if (!up || up.length < 2 || !name.includes(up)) return false
+    return /(?:的|の|家的)?(?:大|小)?(?:肥鱼|鲸鱼|鱼|鲸)$/.test(name.slice(name.indexOf(up) + up.length))
 }
 /** 表情包占位符（`[大笑]` 这类），计长度时不算 */
 const EMOJI = /\[[^\]]{1,12}\]/g
@@ -238,7 +264,9 @@ export const scoreAccount = (acc: AccountFacts): TextVerdict => {
         score -= 10
         reasons.push({ w: -10, why: 'Lv6 老冲浪人', tag: 'level' })
     }
-    if (acc.verify === 0 || acc.verify === 1) {
+    const verifyDesc = cleanText(acc.verifyDesc)
+    const isVerified = acc.verify === 1 || (acc.verify === 0 && Boolean(verifyDesc))
+    if (isVerified) {
         score -= 25
         reasons.push({ w: -25, why: '有官方认证', tag: 'verify' })
     }
@@ -276,7 +304,7 @@ export const isFishName = (name: string): boolean => {
  * @param texts 该账号在本页的评论
  * @param ctx 页面上下文（UP 主 mid / 被点名次数 / 前科页数）
  */
-export const judgeAccount = (acc: AccountFacts, texts: Array<string | TextFacts>, ctx: { upMid?: string, calledOut?: number, priorPages?: number } = {}): FishVerdict => {
+export const judgeAccount = (acc: AccountFacts, texts: Array<string | TextFacts>, ctx: { upMid?: string, upUname?: string, calledOut?: number, priorPages?: number, cohortSize?: number, cohortMentions?: number } = {}): FishVerdict => {
     const accountVerdict = scoreAccount(acc)
     let best: TextVerdict = { score: 0, reasons: []}
     let textSum = 0
@@ -296,6 +324,33 @@ export const judgeAccount = (acc: AccountFacts, texts: Array<string | TextFacts>
     if (texts.length >= 2 && textSum - Math.max(0, best.score) >= 20) {
         score += 8
         reasons.push({ w: 8, why: '每条都是一个味儿', tag: 'repeat' })
+    }
+    if (isUpPetName(acc.uname, ctx.upUname)) {
+        score += 22
+        reasons.push({ w: 22, why: '名字是当前 UP 主的「鱼」', tag: 'relation' })
+    }
+    if (texts.some(entry => typeof entry !== 'string' && entry.replyToFish)) {
+        score += 16
+        reasons.push({ w: 16, why: '回复的是另一条疑似鱼', tag: 'relation' })
+    }
+    const sameRoot = texts.filter(entry => typeof entry !== 'string' && Number(entry.rootReplyCount) >= 2).length
+    if (sameRoot >= 2) {
+        score += 8
+        reasons.push({ w: 8, why: '同一楼里鱼挤鱼地互回', tag: 'relation' })
+    }
+    const cohortSize = Number(ctx.cohortSize) || 0
+    if (cohortSize >= 2) {
+        const w = cohortSize >= 4 ? 24 : 18
+        score += w
+        reasons.push({ w, why: `同一批注册的新号（UID 相邻，${cohortSize} 个）`, tag: 'cohort' })
+        const mentions = Number(ctx.cohortMentions) || 0
+        if (mentions >= 2) {
+            score += 10
+            reasons.push({ w: 10, why: '只和同批新号互相 @', tag: 'cohort' })
+        } else if (mentions === 1 && texts.some(entry => typeof entry !== 'string' && entry.isReply)) {
+            score += 6
+            reasons.push({ w: 6, why: '在楼中楼和同批新号互相 @', tag: 'cohort' })
+        }
     }
     if (ctx.upMid && String(acc.mid) === String(ctx.upMid)) {
         score -= 40

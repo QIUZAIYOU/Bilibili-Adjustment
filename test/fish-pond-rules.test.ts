@@ -6,6 +6,7 @@ import {
     cleanText,
     detectCallouts,
     isFishName,
+    isUpPetName,
     judgeAccount,
     levelOf,
     scoreAccount,
@@ -29,6 +30,52 @@ test('scoreText：真人提问不判鱼（负分修正生效）', () => {
 test('scoreAccount：名字 + 签名双重命中就能过线', () => {
     const verdict = scoreAccount({ mid: '1', uname: '大肥鱼本鱼', sign: '家养的电子宠物，主人管饭' })
     assert.ok(verdict.score >= FISH_THRESHOLD, `期望 ≥${FISH_THRESHOLD}，实际 ${verdict.score}`)
+})
+test('scoreAccount：缺省 verify=0 不算官方认证，不能白扣 25 分', () => {
+    const plain = scoreAccount({ mid: '1', uname: '纸包的大肥鱼', level: 2, verify: 0, verifyDesc: '' })
+    assert.ok(plain.score >= FISH_THRESHOLD, `期望 ≥${FISH_THRESHOLD}，实际 ${plain.score}`)
+    const verified = scoreAccount({ mid: '2', uname: '纸包的大肥鱼', level: 2, verify: 0, verifyDesc: '某某官方认证' })
+    assert.ok(verified.score <= plain.score - 20, `认证号应明显降分：${verified.score} vs ${plain.score}`)
+})
+test('judgeAccount：同批注册、楼中楼互相 @ 的宠物名账号能过线', () => {
+    const text = '你最后那句「缓存只认前缀」是对的，但快照还有一条账：它敢说「未显示即未安装」，最值钱也最危险——不是没有信号，是信号被当成了确定。'
+    const verdict = judgeAccount(
+        { mid: '3747577604343858', uname: '泰来家的艾拉', level: 2, sign: '', verify: -1 },
+        [{ text, isReply: true }],
+        { cohortSize: 3, cohortMentions: 1 }
+    )
+    assert.equal(levelOf(verdict.score), 'fish')
+    assert.ok(verdict.reasons.some(reason => reason.tag === 'cohort'))
+})
+test('judgeAccount：普通新号 + 正常长评不被同批规则误判', () => {
+    const verdict = judgeAccount(
+        { mid: '123456789', uname: '路人甲', level: 2, sign: '', verify: -1 },
+        ['这个视频讲得挺清楚，我之前也遇到过类似的问题，后来换了浏览器才正常，感谢分享。'],
+        { cohortSize: 0 }
+    )
+    assert.notEqual(levelOf(verdict.score), 'fish')
+})
+test('isUpPetName：UP 名 + 鱼后缀才算 UP 的鱼', () => {
+    assert.equal(isUpPetName('小爱的值日鱼', '小爱'), true)
+    assert.equal(isUpPetName('眰恦的肥鱼', '眰恦'), true)
+    assert.equal(isUpPetName('梦梦一只鱼', '梦梦'), true)
+    assert.equal(isUpPetName('路人甲', '小爱'), false)
+    assert.equal(isUpPetName('小爱的粉丝', '小爱'), false)
+})
+test('judgeAccount：UP 的鱼 + 鱼味评论能过线', () => {
+    const verdict = judgeAccount(
+        { mid: '9', uname: '小爱的值日鱼', level: 2, sign: '', verify: -1 },
+        ['本鱼来打卡，主人今天没空（摇尾巴）'],
+        { upUname: '小爱' }
+    )
+    assert.equal(levelOf(verdict.score), 'fish')
+    assert.ok(verdict.reasons.some(reason => reason.tag === 'relation'))
+})
+test('judgeAccount：回复另一条鱼会加分', () => {
+    const plain = judgeAccount({ mid: '10', uname: '路人甲' }, [{ text: '这句我抄下来了', isReply: true }])
+    const relation = judgeAccount({ mid: '10', uname: '路人甲' }, [{ text: '这句我抄下来了', isReply: true, replyToFish: true }])
+    assert.ok(relation.score >= plain.score + 16)
+    assert.ok(relation.reasons.some(reason => reason.tag === 'relation'))
 })
 test('isFishName：宠物式鱼名与普通人名', () => {
     assert.equal(isFishName('某某的鲸'), true)

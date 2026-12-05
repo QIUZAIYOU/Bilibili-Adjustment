@@ -8,7 +8,7 @@
 import { LoggerService } from '@/services/logger.service'
 import { ShadowDOMHelper } from '@/utils/shadow-dom-helper'
 import { elementSelectors, shadowDomSelectors } from '@/shared/element-selectors'
-import { FISH_THRESHOLD, blueRatio, cleanText, detectCallouts, judgeAccount, levelOf } from './rules'
+import { FISH_THRESHOLD, blueRatio, cleanText, detectCallouts, isFishName, judgeAccount, levelOf } from './rules'
 import type { AccountFacts, CalloutItem, DetectionReason, FishLevel } from './rules'
 const logger = new LoggerService('VideoModule')
 const shadowDOMHelper = new ShadowDOMHelper()
@@ -49,6 +49,11 @@ const verdictSignature = (inputs: {
     textLength: number
     calledOut: number
     priorPages: number
+    cohortSize: number
+    cohortMentions: number
+    upUname: string
+    replyToFish: number
+    sameRoot: number
     avatarBlue?: number
 }): string => [
     inputs.uname,
@@ -60,6 +65,11 @@ const verdictSignature = (inputs: {
     inputs.textLength,
     inputs.calledOut,
     inputs.priorPages,
+    inputs.cohortSize,
+    inputs.cohortMentions,
+    inputs.upUname,
+    inputs.replyToFish,
+    inputs.sameRoot,
     inputs.avatarBlue ?? ''
 ].join('|')
 /**
@@ -71,6 +81,7 @@ const sessionHistory = new Map<string, Set<string>>()
 interface RawCommentData {
     rpid?: string | number
     root?: string | number
+    parent?: string | number
     mid?: string | number
     uname?: string
     avatar?: string
@@ -87,8 +98,8 @@ interface RawCommentData {
         avatar?: string
         sign?: string
         level_info?: { current_level?: number }
+        official_verify?: { type?: number, desc?: string, role?: string }
         vip?: { vipStatus?: number }
-        official_verify?: { type?: number }
     }
 }
 /** 一条被识别出来的评论（「鱼塘」列表的一项） */
@@ -130,14 +141,22 @@ export const resetFishState = (): void => {
  * 从渲染元素的 `.data` 里取账号特征
  * @param data 渲染元素的 `.data`
  */
-const toAccountFacts = (data: RawCommentData): AccountFacts => ({
-    mid: String(data.mid ?? data.member?.mid ?? ''),
-    uname: String(data.uname ?? data.member?.uname ?? ''),
-    sign: typeof data.member?.sign === 'string' ? data.member.sign : '',
-    level: Number(data.level ?? data.member?.level_info?.current_level ?? 0),
-    verify: Number(data.verify ?? data.member?.official_verify?.type ?? -1),
-    vip: typeof data.vip === 'object' ? Number(data.vip?.vipStatus ?? 0) : Number(data.vip ?? data.member?.vip?.vipStatus ?? 0)
-})
+const toAccountFacts = (data: RawCommentData): AccountFacts => {
+    const official = data.member?.official_verify
+    const verifyType = Number(official?.type ?? data.verify ?? -1)
+    const verifyDesc = String(official?.desc ?? official?.role ?? '').trim()
+    // 缺省 type=0 只代表“没有认证”，只有带 desc/role 才是真的认证账号
+    const verify = verifyType === 1 || (verifyType === 0 && verifyDesc) ? verifyType : -1
+    return {
+        mid: String(data.mid ?? data.member?.mid ?? ''),
+        uname: String(data.uname ?? data.member?.uname ?? ''),
+        sign: typeof data.member?.sign === 'string' ? data.member.sign : '',
+        level: Number(data.level ?? data.member?.level_info?.current_level ?? 0),
+        verify,
+        verifyDesc,
+        vip: typeof data.vip === 'object' ? Number(data.vip?.vipStatus ?? 0) : Number(data.vip ?? data.member?.vip?.vipStatus ?? 0)
+    }
+}
 /**
  * 取评论正文
  * @param data 渲染元素的 `.data`
@@ -145,6 +164,53 @@ const toAccountFacts = (data: RawCommentData): AccountFacts => ({
 const toText = (data: RawCommentData): string => cleanText(data.content?.message ?? data.text ?? '')
 /** 本页的「页面标识」：用于给前科记「在哪一页见过它」 */
 const pageKey = (): string => `${location.pathname}${location.search}`
+/** 同批注册的 UID 跨度：B 站 UID 连续分配，几百万内基本是同一批 */
+const COHORT_UID_SPAN = 20_000_000n
+/** 低成熟度账号：新号、空白签名、无认证、无大会员 */
+const isLowMaturity = (facts: AccountFacts): boolean =>
+    Number(facts.level) <= 2 &&
+    !String(facts.sign ?? '').trim() &&
+    facts.verify !== 0 &&
+    facts.verify !== 1 &&
+    !Number(facts.vip ?? 0)
+/**
+ * 找同一批注册的低成熟度账号
+ * @param groups 本页按账号分组后的评论
+ * @returns mid → 同批账号数（只有 >=2 的才放进去）
+ */
+const buildCohortSizes = (groups: Map<string, { facts: AccountFacts }>): Map<string, number> => {
+    const entries = [...groups]
+        .filter(([mid, group]) => /^\d+$/.test(mid) && isLowMaturity(group.facts))
+        .map(([mid]) => ({ mid, value: BigInt(mid) }))
+        .sort((a, b) => a.value < b.value ? -1 : a.value > b.value ? 1 : 0)
+    const sizes = new Map<string, number>()
+    let start = 0
+    for (let end = 0; end < entries.length; end++) {
+        while (entries[end].value - entries[start].value > COHORT_UID_SPAN) start++
+        const size = end - start + 1
+        if (size < 2) continue
+        for (let i = start; i <= end; i++) sizes.set(entries[i].mid, size)
+    }
+    return sizes
+}
+/**
+ * 统计评论里 @ 到的同批账号数（不同账号去重）
+ */
+const countCohortMentions = (
+    texts: Array<{ text: string }>,
+    nameToMid: Map<string, string>,
+    cohortSizes: Map<string, number>,
+    selfMid: string
+): number => {
+    const targets = new Set<string>()
+    for (const { text } of texts) {
+        for (const match of text.matchAll(/@([^\s@:：，,。！!?？]{1,24})/g)) {
+            const mid = nameToMid.get(match[1])
+            if (mid && mid !== selfMid && cohortSizes.has(mid)) targets.add(mid)
+        }
+    }
+    return targets.size
+}
 /**
  * 量头像的「鲸鱼蓝」占比（失败即返回 null，绝不因为取色失败而影响识别）
  * @param url 头像地址
@@ -187,10 +253,13 @@ const sampleAvatarBlue = (url: string): Promise<number | null> => new Promise(re
 /**
  * 读当前 UP 主的 mid（用于给 UP 主本人免责：自己给自己评论不算鱼）
  */
-const getUpMid = (): string => {
-    const state = (window as Window & { __INITIAL_STATE__?: { videoData?: { owner?: { mid?: number | string }}}}).__INITIAL_STATE__
-    const mid = state?.videoData?.owner?.mid
-    return mid === undefined || mid === null ? '' : String(mid)
+const getUpInfo = (): { mid: string, uname: string } => {
+    const state = (window as Window & { __INITIAL_STATE__?: { videoData?: { owner?: { mid?: number | string, name?: string }}}}).__INITIAL_STATE__
+    const owner = state?.videoData?.owner
+    return {
+        mid: owner?.mid === undefined || owner?.mid === null ? '' : String(owner.mid),
+        uname: owner?.name ? String(owner.name) : ''
+    }
 }
 /**
  * 收集评论区所有渲染元素
@@ -233,8 +302,8 @@ export const scanFishComments = async (options: { threshold?: number } = {}): Pr
     interface Group {
         facts: AccountFacts
         avatar: string
-        texts: Array<{ text: string, isReply: boolean }>
-        comments: Array<{ renderer: Element, rpid: string, root: string, ctime: number, like: number, text: string, isReply: boolean }>
+        texts: Array<{ text: string, isReply: boolean, replyToFish?: boolean, rootReplyCount?: number }>
+        comments: Array<{ renderer: Element, rpid: string, root: string, parent: string, ctime: number, like: number, text: string, isReply: boolean }>
     }
     const groups = new Map<string, Group>()
     const calloutItems: CalloutItem[] = []
@@ -247,21 +316,41 @@ export const scanFishComments = async (options: { threshold?: number } = {}): Pr
         const text = toText(data)
         const rpid = String(data.rpid ?? '')
         const root = String(data.root ?? 0)
+        const parent = String(data.parent ?? data.root ?? 0)
         let group = groups.get(facts.mid)
         if (!group) {
             group = { facts, avatar: String(data.avatar ?? data.member?.avatar ?? ''), texts: [], comments: []}
             groups.set(facts.mid, group)
         }
         group.texts.push({ text, isReply })
-        group.comments.push({ renderer, rpid, root, ctime: Number(data.ctime ?? 0), like: Number(data.like ?? 0), text, isReply })
+        group.comments.push({ renderer, rpid, root, parent, ctime: Number(data.ctime ?? 0), like: Number(data.like ?? 0), text, isReply })
         calloutItems.push({ mid: facts.mid, uname: facts.uname, rpid, root, text, isReply })
     }
     const callouts = detectCallouts(calloutItems)
-    const upMid = getUpMid()
+    const cohortSizes = buildCohortSizes(groups)
+    const nameToMid = new Map([...groups.values()].map(group => [group.facts.uname, group.facts.mid]))
+    const byRpid = new Map<string, Group>()
+    const rootCounts = new Map<string, number>()
+    for (const group of groups.values()) {
+        for (const comment of group.comments) {
+            if (comment.rpid) byRpid.set(comment.rpid, group)
+            if (comment.isReply) rootCounts.set(comment.root, (rootCounts.get(comment.root) ?? 0) + 1)
+        }
+    }
+    for (const group of groups.values()) {
+        group.texts.forEach((entry, index) => {
+            const comment = group.comments[index]
+            const parentGroup = byRpid.get(comment.parent)
+            entry.replyToFish = Boolean(parentGroup && parentGroup !== group && isFishName(parentGroup.facts.uname))
+            entry.rootReplyCount = rootCounts.get(comment.root) ?? 0
+        })
+    }
+    const upInfo = getUpInfo()
+    const upMid = upInfo.mid
     const session = pageKey()
     const candidates: Array<{ group: Group, score: number, reasons: DetectionReason[], raw: number, verdict: FishLevel }> = []
     /** 取（或算）一个账号的判定结果，输入没变就直接复用缓存 */
-    const judge = (mid: string, group: Group, calledOut: number, priorPages: number, avatarBlue?: number): { score: number, raw: number, reasons: DetectionReason[] } => {
+    const judge = (mid: string, group: Group, calledOut: number, priorPages: number, cohortSize: number, cohortMentions: number, avatarBlue?: number): { score: number, raw: number, reasons: DetectionReason[] } => {
         const sig = verdictSignature({
             uname: group.facts.uname,
             sign: group.facts.sign ?? '',
@@ -272,12 +361,17 @@ export const scanFishComments = async (options: { threshold?: number } = {}): Pr
             textLength: group.texts.reduce((sum, item) => sum + item.text.length, 0),
             calledOut,
             priorPages,
+            cohortSize,
+            cohortMentions,
+            upUname: upInfo.uname,
+            replyToFish: group.texts.filter(item => item.replyToFish).length,
+            sameRoot: group.texts.filter(item => Number(item.rootReplyCount) >= 2).length,
             avatarBlue
         })
         const cached = verdictCache.get(mid)
         if (cached && cached.sig === sig) return cached
         const facts: AccountFacts = avatarBlue === undefined ? group.facts : { ...group.facts, avatarBlue }
-        const verdict = judgeAccount(facts, group.texts, { upMid, calledOut, priorPages })
+        const verdict = judgeAccount(facts, group.texts, { upMid, upUname: upInfo.uname, calledOut, priorPages, cohortSize, cohortMentions })
         if (verdictCache.size >= VERDICT_CACHE_LIMIT) verdictCache.clear()
         const entry: CachedVerdict = { sig, score: verdict.score, raw: verdict.raw, reasons: verdict.reasons }
         verdictCache.set(mid, entry)
@@ -285,7 +379,9 @@ export const scanFishComments = async (options: { threshold?: number } = {}): Pr
     }
     for (const [mid, group] of groups) {
         const priorPages = sessionHistory.get(mid)?.size ?? 0
-        const verdict = judge(mid, group, callouts.get(mid) ?? 0, priorPages)
+        const cohortSize = cohortSizes.get(mid) ?? 0
+        const cohortMentions = countCohortMentions(group.texts, nameToMid, cohortSizes, mid)
+        const verdict = judge(mid, group, callouts.get(mid) ?? 0, priorPages, cohortSize, cohortMentions)
         candidates.push({ group, score: verdict.score, reasons: verdict.reasons, raw: verdict.raw, verdict: levelOf(verdict.score, threshold) })
         // 只有本来就像鱼的账号才记前科（避免把普通人越记越像）
         if (verdict.raw >= threshold - 10) {
@@ -302,7 +398,10 @@ export const scanFishComments = async (options: { threshold?: number } = {}): Pr
         const ratio = await sampleAvatarBlue(item.group.avatar)
         if (ratio === null) return
         const priorPages = sessionHistory.get(item.group.facts.mid)?.size ?? 0
-        const verdict = judge(item.group.facts.mid, item.group, callouts.get(item.group.facts.mid) ?? 0, priorPages, ratio)
+        const mid = item.group.facts.mid
+        const cohortSize = cohortSizes.get(mid) ?? 0
+        const cohortMentions = countCohortMentions(item.group.texts, nameToMid, cohortSizes, mid)
+        const verdict = judge(mid, item.group, callouts.get(mid) ?? 0, priorPages, cohortSize, cohortMentions, ratio)
         item.score = verdict.score
         item.reasons = verdict.reasons
         item.raw = verdict.raw

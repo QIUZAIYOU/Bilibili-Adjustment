@@ -82,6 +82,12 @@ function generateBilibiliAdjustmentStyle () {
             animation: adjustment-popover-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
         }
 
+        /* 子弹窗（账号同步/黑名单）打开时父设置只做背景：压暗，交互由 inert 禁用 */
+        .adjustment-popover.is-subdialog-open {
+            opacity: 0.45;
+            transition: opacity 0.2s ease;
+        }
+
         /* 弹窗内不出现浏览器默认聚焦轮廓（深色底上呈白边）：
            脚本为建立焦点陷阱会主动 focus 弹窗容器（tabindex=-1），此时浏览器可能绘制
            默认 outline；统一去掉容器与内部可聚焦元素的 outline。
@@ -415,6 +421,14 @@ function generateBilibiliAdjustmentStyle () {
             font-size: 12px;
             color: var(--adj-text-muted);
             line-height: 1.5;
+        }
+
+        .adjustment-setting-status {
+            font-size: 13px;
+            color: var(--adj-text-secondary);
+            line-height: 1.5;
+            text-align: right;
+            white-space: nowrap;
         }
 
         /* 设置项控制区 */

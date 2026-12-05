@@ -55,6 +55,7 @@ WWW_FILES = [
 # API 接口文件
 API_FILES = [
     'ad-cache.php',
+    'sync.php',
 ]
 
 

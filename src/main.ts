@@ -7,6 +7,7 @@ import { elementSelectors } from '@/shared/element-selectors'
 import { initScrollbarHoverWidening } from '@/utils/scrollbar-hover'
 import { updateService } from '@/services/update.service'
 import { applyCachedHotConfig, refreshHotConfig } from '@/services/hot-config.service'
+import { refreshBilibiliAccountProfile } from '@/services/bilibili-account.service'
 import { baseStyles } from '@/shared/styles/base'
 import { ThemeManager } from '@/shared/theme'
 import { installUiZoom } from '@/shared/ui-scale'
@@ -125,6 +126,13 @@ const initializeApp = async (): Promise<void> => {
         // 热更配置：先用本地缓存**同步**覆盖（零延迟，必须早于功能模块查询选择器），再后台刷新供后续查询使用
         applyCachedHotConfig()
         refreshHotConfig().catch(error => logger.debug('热更配置刷新失败（已忽略）', error instanceof Error ? error.message : error))
+        // 账号状态：从 nav 读取登录/大会员/到期时间，失败保留旧值
+        void refreshBilibiliAccountProfile()
+            .catch(error => logger.debug('账号状态刷新失败（已忽略）', error instanceof Error ? error.message : error))
+        // 账号同步：默认关闭；开启后启动拉取并监听设置/黑名单变更
+        void import('@/services/sync.service')
+            .then(module => module.startAccountSync())
+            .catch(error => logger.warn('账号同步丨初始化失败', error instanceof Error ? error.message : error))
         // 视频卡片预览：跨页特性，按开关懒加载；开关变更即时生效（设置面板里勾上立刻就有按钮）
         // ⚠️ 必须放在热更覆盖**之后**：卡片选择器可能被热更改写，扫描要用覆盖后的值
         eventBus.on(EVENT_NAMES.CONFIG_CHANGED, (_ctx, ...args: unknown[]) => {

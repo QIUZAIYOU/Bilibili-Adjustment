@@ -6,8 +6,9 @@
 // type: 'checkbox' | 'input' | 'select' | 'radio' | 'section' | 'custom'
 // dependsOn: { field: string, value: any } - 当指定字段等于指定值时显示
 // visible: boolean | (configs) => boolean - 控制显示条件
+import { formatAccountStatus } from '@/utils/account-status'
 /** 设置项类型（schema 的 type 字段） */
-export type SettingItemType = 'checkbox' | 'input' | 'select' | 'radio' | 'section' | 'custom'
+export type SettingItemType = 'checkbox' | 'input' | 'select' | 'radio' | 'section' | 'custom' | 'info'
 /** select / radio 的选项 */
 export interface SettingOption {
     value: string | number
@@ -26,8 +27,8 @@ export interface SettingItemSchema {
     inline?: boolean
     /** 提示文案：字符串或按当前配置生成 */
     tips?: string | ((configs: Record<string, unknown>) => string)
-    /** 设置项说明 */
-    description?: string
+    /** 设置项说明（可按当前配置生成，如账号状态） */
+    description?: string | ((configs: Record<string, unknown>) => string)
     /** select / radio 的静态选项 */
     options?: SettingOption[]
     /** section 的子项 */
@@ -50,15 +51,61 @@ export const videoSettingsConfig: SettingItemSchema[] = [
     {
         id: 'account_section',
         type: 'section',
-        label: '账号',
+        label: 'B站账号',
         items: [
+            {
+                id: 'is_login',
+                type: 'checkbox',
+                label: '已登录',
+                visible: false,
+                category: 'basic',
+                defaultValue: false
+            },
             {
                 id: 'is_vip',
                 type: 'checkbox',
-                label: '是否为大会员',
-                tips: '请如实勾选，否则影响部分设置项',
+                label: '大会员',
+                visible: false,
                 category: 'basic',
                 defaultValue: true
+            },
+            {
+                id: 'vip_due_date',
+                type: 'input',
+                inputType: 'number',
+                label: '会员到期时间',
+                visible: false,
+                category: 'basic',
+                defaultValue: 0
+            },
+            {
+                id: 'account_status',
+                type: 'info',
+                label: '当前账号',
+                category: 'basic',
+                description: configs => formatAccountStatus({
+                    isLogin: configs.is_login,
+                    isVip: configs.is_vip,
+                    vipDueDate: configs.vip_due_date
+                }),
+                defaultValue: ''
+            }
+        ]
+    },
+    {
+        id: 'sync_section',
+        type: 'section',
+        label: '账号与同步',
+        category: 'basic',
+        items: [
+            {
+                id: 'sync_enabled',
+                type: 'checkbox',
+                label: '同步设置与黑名单',
+                tips: '用当前 B 站账号作为同步标识，设置和黑名单会加密后存到云端。第一台设备开启即注册，其他设备用配对码接入。默认关闭，不会自动上传任何数据',
+                hasActionButton: true,
+                actionButtonText: '管理同步',
+                defaultValue: false
             }
         ]
     },

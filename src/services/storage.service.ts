@@ -249,6 +249,10 @@ export class StorageService {
             }
             return result
         }
+        if (dbName === 'user' && gmStorageService.available) {
+            const records = await gmStorageService.readAll()
+            return [...records].map(([key, record]) => ({ key, value: record.v, timestamp: record.t }))
+        }
         const db = this.#dbs.get(dbName)!
         const result = await db._executeCursorQuery('keyval', indexName, queryRange, pageSize)
         return result.results.map(item => ({

@@ -12,9 +12,10 @@ import { eventBus } from '@/core/event-bus'
 import { EVENT_NAMES } from '@/shared/constants'
 import { normalizeBlockedUp, isSelfUid, buildRelationModifyBody, parseRelationModifyResult } from './pure'
 import type { BlockedUp, RelationModifyResult } from './pure'
-import { regexps } from '@/shared/regexps'
+import { fetchBilibiliAccountProfile } from '@/services/bilibili-account.service'
 const logger = new LoggerService('UpBlocklist', { notify: false })
 const KEY_PREFIX = 'adj.blocklist.up.'
+const TOMBSTONE_PREFIX = 'adj.blocklist.del.'
 const LEGACY_PREFIX = 'blocked-up:'
 const CARD_API = 'https://api.bilibili.com/x/web-interface/card?mid='
 const blockedKey = (uid: string): string => KEY_PREFIX + uid
@@ -51,10 +52,69 @@ export const listBlockedUps = async (): Promise<BlockedUp[]> => {
 }
 export const saveBlockedUp = async (up: BlockedUp): Promise<void> => {
     await storageService.userSet(blockedKey(up.uid), up)
+    await storageService.userRemove(TOMBSTONE_PREFIX + up.uid)
 }
 export const removeBlockedUp = async (uid: string): Promise<void> => {
     await storageService.userRemove(blockedKey(uid))
+    await storageService.userSet(TOMBSTONE_PREFIX + uid, Date.now())
     await storageService.batchRemove('index', [LEGACY_PREFIX + uid])
+}
+/** 同步用的完整快照：条目 + 删除墓碑（防止另一台设备把已删条目同步回来） */
+export const readBlocklistSnapshot = async (): Promise<{ items: BlockedUp[], tombstones: Record<string, number> }> => {
+    const items = await listBlockedUps()
+    const all = await storageService.getAll('user') as Record<string, unknown>
+    const tombstones: Record<string, number> = {}
+    for (const [key, value] of Object.entries(all)) {
+        if (!key.startsWith(TOMBSTONE_PREFIX)) continue
+        const ts = Number(value)
+        if (Number.isFinite(ts)) tombstones[key.slice(TOMBSTONE_PREFIX.length)] = ts
+    }
+    return { items, tombstones }
+}
+/**
+ * 合并远端黑名单：同 UID 以「条目 ts」与「删除墓碑时间」中较新的一个为准。
+ * 只写有变化的键，返回是否发生改动。
+ */
+export const mergeBlocklistSnapshot = async (
+    remoteItems: BlockedUp[],
+    remoteTombstones: Record<string, number>
+): Promise<boolean> => {
+    const local = await readBlocklistSnapshot()
+    const itemMap = new Map<string, BlockedUp>()
+    for (const up of local.items.concat(remoteItems)) {
+        const normalized = normalizeBlockedUp(up)
+        if (!normalized) continue
+        const prev = itemMap.get(normalized.uid)
+        if (!prev || normalized.ts > prev.ts) itemMap.set(normalized.uid, normalized)
+    }
+    const tombMap: Record<string, number> = { ...local.tombstones }
+    for (const [uid, ts] of Object.entries(remoteTombstones)) {
+        if (Number.isFinite(ts) && (!tombMap[uid] || ts > tombMap[uid])) tombMap[uid] = ts
+    }
+    const writes: Array<{ key: string, value: unknown }> = []
+    const removes: string[] = []
+    const localItems = new Map(local.items.map(item => [item.uid, item]))
+    const uids = new Set<string>([...itemMap.keys(), ...Object.keys(tombMap)])
+    for (const uid of uids) {
+        const up = itemMap.get(uid)
+        const tomb = tombMap[uid]
+        if (up && (!tomb || up.ts > tomb)) {
+            const current = localItems.get(uid)
+            if (!current || current.ts !== up.ts) writes.push({ key: blockedKey(uid), value: up })
+            if (local.tombstones[uid]) {
+                await storageService.userRemove(TOMBSTONE_PREFIX + uid)
+                delete tombMap[uid]
+            }
+        } else if (tomb) {
+            if (localItems.has(uid)) removes.push(uid)
+            if (local.tombstones[uid] !== tomb) writes.push({ key: TOMBSTONE_PREFIX + uid, value: tomb })
+        }
+    }
+    if (writes.length) await storageService.userBatchSet(writes)
+    if (removes.length) await storageService.batchRemove('user', removes.map(uid => blockedKey(uid)))
+    const changed = writes.length > 0 || removes.length > 0
+    if (changed) eventBus.emit(EVENT_NAMES.UP_BLOCKLIST_CHANGED, { uid: removes[0] ?? '' })
+    return changed
 }
 /**
  * 用 B 站名片接口补「基本信息」：昵称/头像/粉丝/签名。
@@ -79,30 +139,16 @@ export const fetchUpCard = async (uid: string): Promise<BlockedUp | null> => {
         return null
     }
 }
-const NAV_API = 'https://api.bilibili.com/x/web-interface/nav'
 const RELATION_API = 'https://api.bilibili.com/x/relation/modify'
-let selfUidPromise: Promise<string | null> | null = null
 /**
  * 当前登录账号 UID（用于禁止拉黑自己）
  *
- * 每页只请求一次并缓存结果（失败也缓存 null）；未登录、超时、接口异常一律返回 null，
+ * 复用账号资料服务的缓存；未登录、超时、接口异常一律返回 null，
  * 调用方按“无法判定”处理，不影响正常添加别人。
  */
-export const fetchCurrentUid = (): Promise<string | null> => {
-    if (!selfUidPromise) {
-        selfUidPromise = (async (): Promise<string | null> => {
-            try {
-                const response = await httpGet(NAV_API, { credentials: 'include', timeout: 5000 })
-                const payload = response.data as { code?: number, data?: { mid?: unknown }} | null
-                if (!payload || payload.code !== 0) return null
-                const mid = String(payload.data?.mid ?? '')
-                return regexps.common.uid.test(mid) ? mid : null
-            } catch {
-                return null
-            }
-        })()
-    }
-    return selfUidPromise
+export const fetchCurrentUid = async (): Promise<string | null> => {
+    const profile = await fetchBilibiliAccountProfile()
+    return profile?.isLogin ? profile.uid || null : null
 }
 /** 只读 Cookie（官方写接口需要 bili_jct） */
 const readCookie = (name: string): string => {

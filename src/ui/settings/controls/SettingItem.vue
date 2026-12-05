@@ -15,9 +15,11 @@
             <div class="adjustment-setting-main">
                 <div class="adjustment-setting-info">
                     <div class="adjustment-setting-label">{{ item.label }}<AdjTips v-if="tipsText" :text="tipsText" /></div>
-                    <div v-if="item.description" class="adjustment-setting-desc">{{ item.description }}</div>
+                    <div v-if="descriptionText && item.type !== 'info'" class="adjustment-setting-desc">{{ descriptionText }}</div>
                 </div>
                 <div class="adjustment-setting-control">
+                    <!-- info：只读账号状态，不写配置、不发 change -->
+                    <div v-if="item.type === 'info'" class="adjustment-setting-status">{{ descriptionText }}</div>
                     <!-- checkbox：开关 -->
                     <AdjSwitch
                         v-if="item.type === 'checkbox'"
@@ -189,6 +191,12 @@ const tipsText = computed(() => {
     if (!tips) return ''
     const raw = typeof tips === 'function' ? tips(props.configs) : tips
     return String(raw ?? '').replace(/\n/g, '<br>')
+})
+const descriptionText = computed(() => {
+    const description = props.item.description
+    return typeof description === 'function'
+        ? String(description(props.configs) ?? '')
+        : String(description ?? '')
 })
 const selectOptions = computed(() => props.dynamicOptions[props.item.id] || props.item.options || [])
 const childItems = computed(() => {
