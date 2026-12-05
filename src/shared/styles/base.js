@@ -1274,7 +1274,7 @@ function generateBilibiliAdjustmentStyle () {
         }
         .adj-palette-settings-btn.adj-has-feature-update::after,
         .bili-adjustment-icon.settings.adj-has-feature-update::after {
-            content: '!';
+            content: '';
             position: absolute;
             top: 0;
             right: 0;
@@ -1282,11 +1282,8 @@ function generateBilibiliAdjustmentStyle () {
             height: 12px;
             border-radius: 50%;
             background: var(--adj-danger);
-            color: var(--adj-text-strong);
-            font-size: 9px;
-            font-weight: 700;
-            line-height: 12px;
-            text-align: center;
+            -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cdefs%3E%3Cmask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='12' height='12'%3E%3Crect width='12' height='12' fill='white'/%3E%3Cpath d='M6 2.8v4.2' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='6' cy='9.3' r='.8' fill='black'/%3E%3C/mask%3E%3C/defs%3E%3Ccircle cx='6' cy='6' r='6' fill='white' mask='url(%23m)'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cdefs%3E%3Cmask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='12' height='12'%3E%3Crect width='12' height='12' fill='white'/%3E%3Cpath d='M6 2.8v4.2' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='6' cy='9.3' r='.8' fill='black'/%3E%3C/mask%3E%3C/defs%3E%3Ccircle cx='6' cy='6' r='6' fill='white' mask='url(%23m)'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
             pointer-events: none;
             transform: translate(35%, -35%);
         }

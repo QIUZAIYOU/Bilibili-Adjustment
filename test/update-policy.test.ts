@@ -27,7 +27,7 @@ test('isFeatureLevelUpdate：只有 major/minor（X 位）变化才算功能级�
     assert.equal(isFeatureLevelUpdate('3.34.4', '4.0.0'), true)
     assert.equal(isFeatureLevelUpdate('3.34.4', '3.35.0-beta.1'), true)
 })
-test('shouldShowFeatureUpdateBadge：仅功能级且有待更新版本时显示', () => {
+test('shouldShowFeatureUpdateBadge：只有功能级更新才显示（提醒方式由 update_mode 决定）', () => {
     assert.equal(shouldShowFeatureUpdateBadge('3.46.3', ''), false)
     assert.equal(shouldShowFeatureUpdateBadge('3.46.3', null), false)
     assert.equal(shouldShowFeatureUpdateBadge('3.46.3', '3.46.4'), false)

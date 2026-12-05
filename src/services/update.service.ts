@@ -440,8 +440,8 @@ export class UpdateService {
             // 无论哪种模式都把「有新版本」暴露给设置面板：手动模式唯一的提示途径就是版本号处
             this.#setPendingUpdateVersion(latestVersion)
             const mode = await this.#getUpdateMode()
-            if (mode === 'manual') {
-                logger.info(`更新方式为「手动」：v${latestVersion} 仅在设置面板版本号处提示，不弹窗`)
+            if (mode === 'badge') {
+                logger.info(`更新方式为「角标提醒」：v${latestVersion} 只在设置入口显示角标，不弹窗`)
                 return
             }
             // 补丁级（Y 位）更新不弹窗：小修复不该反复打断用户，只在版本号处常驻提示
@@ -449,10 +449,8 @@ export class UpdateService {
                 logger.info(`v${latestVersion} 属补丁级更新，仅在版本号处提示，不弹窗`)
                 return
             }
-            // 自动模式：同一「更新方式 + 版本」只弹一次。去重键带上方式，用户在设置里把
-            // 更新方式切到「自动」后，同一版本会重新弹一次（符合"选了自动就该看到弹窗"的直觉）。
-            // 版本号处始终提示，所以不会漏提醒（issue #27）。
-            const notifyKey = mode + ':' + latestVersion
+            // 直接弹窗模式：同一版本只弹一次。版本号处始终提示，所以不会漏提醒（issue #27）。
+            const notifyKey = 'popup:' + latestVersion
             if (UpdateService.#getLastNotifiedVersion() === notifyKey) {
                 logger.debug(`新版本 v${latestVersion} 已弹窗提示过，仅保留版本号处提示`)
                 return
@@ -470,13 +468,13 @@ export class UpdateService {
             logger.warn('检查更新失败（已忽略，不影响使用）:', (error instanceof Error ? error.message : String(error)))
         }
     }
-    /** 更新方式：manual = 不弹窗、只在版本号处提示；其余（含历史脏值）一律按 auto */
-    async #getUpdateMode (): Promise<'auto' | 'manual'> {
+    /** 更新方式：badge = 只显示角标；popup = 发现功能级更新时弹窗；脏值按 badge */
+    async #getUpdateMode (): Promise<'badge' | 'popup'> {
         try {
-            return await ConfigService.getValue('update_mode') === 'manual' ? 'manual' : 'auto'
+            return await ConfigService.getValue('update_mode') === 'popup' ? 'popup' : 'badge'
         } catch (error) {
-            logger.warn('读取更新方式失败，按「自动」处理:', (error instanceof Error ? error.message : String(error)))
-            return 'auto'
+            logger.warn('读取更新方式失败，按「角标提醒」处理:', (error instanceof Error ? error.message : String(error)))
+            return 'badge'
         }
     }
     /** 已发现但用户尚未更新到的版本（空串 = 无）；设置面板据此在版本号处常驻提示 */

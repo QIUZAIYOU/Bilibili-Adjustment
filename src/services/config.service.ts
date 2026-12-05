@@ -122,19 +122,22 @@ export class ConfigService {
      */
     static async #migrateLegacyConfigs (): Promise<void> {
         try {
-            // v3.34: 「更新配置」一刀切为「自动 / 手动」——旧的 auto_check_update / skip_update_check
-            // 合并为 update_mode。老用户若曾关掉自动检查或勾选跳过检查，迁移为「手动」，避免升级后被弹窗骚扰
+            // v3.34: 「更新配置」一刀切；v3.48.3 起「自动 / 手动」改为「角标提醒 / 直接弹窗」。
+            // 旧值统一迁到默认的角标提醒，避免升级后行为变成直接弹窗。
             const storedUpdateMode = await storageService.userGet('update_mode')
-            if (storedUpdateMode === null || storedUpdateMode === undefined) {
+            const legacyUpdateMode = typeof storedUpdateMode === 'string' ? storedUpdateMode : ''
+            if (legacyUpdateMode === 'auto' || legacyUpdateMode === 'manual') {
+                await this.setValue('update_mode', 'badge')
+                this.#logger.info('配置迁移丨更新方式迁移为「角标提醒」')
+            } else if (storedUpdateMode === null || storedUpdateMode === undefined) {
                 const legacyAutoCheck = await this.#readRemovedKey('auto_check_update')
                 const legacySkipCheck = await this.#readRemovedKey('skip_update_check')
                 const legacyManual = legacySkipCheck === true || legacySkipCheck === 'true' ||
                     legacyAutoCheck === false || legacyAutoCheck === 'false'
-                // 仅在老配置确实表示「手动」时落库；否则沿用 schema 默认值 auto，避免无谓写入
-                // （P0-3 约定：读配置不写库，initializeDefaults 会补齐缺失的默认键）
+                // 旧配置表示「手动」时也按新的默认角标提醒处理：不再需要用户手动点版本号
                 if (legacyManual) {
-                    await this.setValue('update_mode', 'manual')
-                    this.#logger.info('配置迁移丨更新方式迁移为「手动」（沿用旧的跳过检查 / 关闭自动检查设置）')
+                    await this.setValue('update_mode', 'badge')
+                    this.#logger.info('配置迁移丨更新方式迁移为「角标提醒」（沿用旧的跳过检查 / 关闭自动检查设置）')
                 }
             }
             const provider = await this.getValue('ai_provider')

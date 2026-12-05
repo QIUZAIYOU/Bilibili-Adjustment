@@ -537,11 +537,11 @@ export const videoSettingsConfig: SettingItemSchema[] = [
                 type: 'radio',
                 label: '更新方式',
                 options: [
-                    { value: 'auto', label: '自动' },
-                    { value: 'manual', label: '手动' }
+                    { value: 'badge', label: '角标提醒' },
+                    { value: 'popup', label: '直接弹窗' }
                 ],
-                defaultValue: 'auto',
-                tips: '自动：功能级更新（版本号 X 位变化）弹窗提示，每个版本只弹一次；小修复（Y 位）与「同版本内容已更新」只在版本号处提示\n手动：一律不弹窗，仅在设置面板右上角版本号处提示，点击版本号可查看详情'
+                defaultValue: 'badge',
+                tips: '角标提醒（默认）：功能级更新只在设置入口右上角显示红色「!」，不打断当前操作，点击设置即可查看更新\n直接弹窗：发现功能级更新时立即弹出更新说明，每个版本只弹一次\n小修复（版本号 Y 位）与「同版本内容已更新」在两种方式下都只在版本号处提示'
             }
         ]
     },

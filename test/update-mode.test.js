@@ -30,16 +30,16 @@ const findItem = items => {
     return null
 }
 test('更新设置已简化为单个 update_mode 开关', () => {
-    assert.equal(ConfigService.DEFAULT_VALUES.get('update_mode'), 'auto')
+    assert.equal(ConfigService.DEFAULT_VALUES.get('update_mode'), 'badge')
     const ids = collectIds(allSchema())
     for (const legacy of ['auto_check_update', 'update_check_frequency', 'auto_update', 'skip_update_check']) {
         assert.equal(ConfigService.DEFAULT_VALUES.has(legacy), false, `${legacy} 应已从默认值移除`)
         assert.equal(ids.includes(legacy), false, `${legacy} 不应再出现在 schema 中`)
     }
 })
-test('update_mode 为 radio，含 auto / manual 两个选项', () => {
+test('update_mode 为 radio，含 badge / popup 两个选项', () => {
     const item = findItem(allSchema())
     assert.ok(item, 'update_mode 应存在于 schema')
     assert.equal(item.type, 'radio')
-    assert.deepEqual((item.options ?? []).map(option => option.value), ['auto', 'manual'])
+    assert.deepEqual((item.options ?? []).map(option => option.value), ['badge', 'popup'])
 })

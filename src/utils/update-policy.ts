@@ -19,7 +19,7 @@ export const isFeatureLevelUpdate = (current: string, latest: string): boolean =
     const last = parseCoreVersion(latest)
     return (last[0] || 0) !== (curr[0] || 0) || (last[1] || 0) !== (curr[1] || 0)
 }
-/** 侧栏设置图标是否显示「功能级更新」角标：有待更新版本且 X 位变化 */
+/** 设置入口是否显示更新角标：有功能级更新且当前是角标提醒（模式由调用方判断） */
 export const shouldShowFeatureUpdateBadge = (currentVersion: string, pendingVersion: string | null | undefined): boolean =>
     typeof pendingVersion === 'string' && pendingVersion.length > 0 && isFeatureLevelUpdate(currentVersion, pendingVersion)
 /** 本地构建标识是否可用于比对（构建期未注入 / 工作区脏 / 未知时一律不比对，避免误报） */
