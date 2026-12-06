@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import monkey from 'vite-plugin-monkey'
 import pkg from './package.json' with { type: 'json' }
+import { buildUpdatesString } from './scripts/lib/updates.mjs'
 import path from 'path'
 import url from 'url'
 import { execFileSync } from 'node:child_process'
@@ -107,8 +108,11 @@ export default defineConfig(({ mode }) => ({
                 ]
             },
             format: {
-                generate: ({ userscript, mode }) => {
-                    const updatesLine = pkg.updates ? `// @updates      ${pkg.updates}\n` : ''
+                generate: ({ userscript }) => {
+                    // @updates 直接由 docs/updates.json 生成最近 5 条（同服务器 meta.js 的内容），
+                    // 不读 package.json 的镜像字段：即使有人忘记跑 sync:updates，产物也不会漏日志
+                    const updates = buildUpdatesString()
+                    const updatesLine = updates ? `// @updates      ${updates}\n` : ''
                     // @build-sha 是自定义字段（脚本管理器不认识就忽略）：upload.py 据此生成 version.json，
                     // 保证「线上发布的 sha」与「产物自身的 sha」不可能不一致
                     const buildShaLine = `// @build-sha    ${buildSha}\n`

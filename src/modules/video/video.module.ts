@@ -58,6 +58,10 @@ interface VideoModuleContext {
     _adTimeUpdateHandler?: (() => void) | null
     _skipCacheApplied?: boolean
     _advertisementIdentifiedTimer?: ReturnType<typeof setTimeout> | null
+    /** 在途识别 Promise（去重 + 换集作废）；与 adSkipFeatures 共用 */
+    _adIdentifyInFlight?: Promise<unknown> | null
+    /** 视频代次：换集/卸载时自增，旧代次的在途识别不再写当前页面 */
+    _adSkipGeneration?: number
     _skipCacheAppliedTimer?: ReturnType<typeof setTimeout> | null
     _upSpacePopupDismissCleanup?: (() => void) | null
     _remoteConfigSyncUnsubscribe?: (() => void) | null
@@ -95,6 +99,9 @@ interface VideoModuleContext {
     isVideoCanplaythrough: (videoElement: Element | null) => Promise<boolean>
     loadCachedSkipSegments: () => Promise<void>
     identifyAdvertisementTimestamps: () => Promise<void>
+    identifyAndStoreForSkip: (bvid: string) => Promise<{ outcome: string, segments: unknown[] }>
+    scheduleIdentifyRetry: (bvid: string) => void
+    _detachAdSkipListeners: () => void
     webfullPlayerModeUnlock: () => Promise<void>
     resetPlayerLayout: () => Promise<void>
     enableWheelScrollInWebfull: () => void
@@ -318,9 +325,11 @@ export default {
         this._fullscreenHandler && document.removeEventListener('fullscreenchange', this._fullscreenHandler)
         this._videoRotateFullscreenHandler && document.removeEventListener('fullscreenchange', this._videoRotateFullscreenHandler)
         this._videoRotateVideo?.removeEventListener('contextmenu', this._videoRotateContextHandler as EventListener)
-        if (this._adVideo && this._adTimeUpdateHandler) {
-            this._adVideo.removeEventListener('timeupdate', this._adTimeUpdateHandler)
-        }
+        // 统一解绑 timeupdate / seeked / loadedmetadata 三个监听（adSkipFeatures 内实现）
+        this._detachAdSkipListeners()
+        // 卸载即换代：在途 AI 识别即使返回，也不会再写已卸载模块的 DOM
+        this._adSkipGeneration = (this._adSkipGeneration ?? 0) + 1
+        this._adIdentifyInFlight = null
         if (this._advertisementIdentifiedTimer) clearTimeout(this._advertisementIdentifiedTimer)
         if (this._skipCacheAppliedTimer) clearTimeout(this._skipCacheAppliedTimer)
         if (this._descriptionWatchdog) clearTimeout(this._descriptionWatchdog)
@@ -401,10 +410,10 @@ export default {
                         if (this.userConfigs.ai_auto_identify) {
                             await this.identifyAdvertisementTimestamps()
                         }
-                    } else if (this._adVideo && this._adTimeUpdateHandler) {
-                        this._adVideo.removeEventListener('timeupdate', this._adTimeUpdateHandler)
-                        this._adVideo = null
-                        this._adTimeUpdateHandler = null
+                    } else {
+                        // 统一解绑 timeupdate / seeked / loadedmetadata：
+                        // 旧实现只摘 timeupdate，另两个监听会残留在 video 上 —— 关掉开关后仍会继续跳过
+                        this._detachAdSkipListeners()
                         this._skipCacheApplied = false
                         logger.info('跳过片段丨已关闭')
                     }
@@ -688,11 +697,17 @@ export default {
         this._lastPlayerReadyDispatch = null
         this.advertisementIdentified = false
         this._skipCacheApplied = false
-        if (this._adVideo && this._adTimeUpdateHandler) {
-            this._adVideo.removeEventListener('timeupdate', this._adTimeUpdateHandler)
-            this._adVideo = null
-            this._adTimeUpdateHandler = null
+        // 换代 + 清在途：旧视频的 AI 识别可能仍在跑，结果只能按 bvid 入缓存，不能跳到新视频
+        this._adSkipGeneration = (this._adSkipGeneration ?? 0) + 1
+        this._adIdentifyInFlight = null
+        if (this._advertisementIdentifiedTimer) {
+            clearTimeout(this._advertisementIdentifiedTimer)
+            this._advertisementIdentifiedTimer = null
         }
+        this._detachAdSkipListeners()
+        // 换集后旧视频的识别重试已无意义，只清广告识别这一类：
+        // 旧实现 clear() 会把播放器模式等其它重试任务一起误伤
+        this._retryQueue?.clearByPrefix('ad-identify:')
         if (this.videoRotateState !== 0) {
             this.videoRotateState = 0
             const video = elementSelectors.get('video') as HTMLVideoElement | null

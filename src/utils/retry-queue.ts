@@ -173,5 +173,23 @@ export class RetryQueue {
             this._drainTimer = null
         }
     }
+    /**
+     * 只清掉 id 以 prefix 开头的任务（换集时只清 `ad-identify:`，不误伤播放器模式等其它重试）。
+     *
+     * 删掉任务后必须重排定时器：原定时器是按「全队列最早到点」安排的，
+     * 若被删的正是那个最早任务，不重排会让剩余任务晚一个退避周期才执行。
+     * @returns 实际清掉的任务数
+     */
+    clearByPrefix (prefix: string): number {
+        if (!prefix) return 0
+        let removed = 0
+        for (const id of [...this._tasks.keys()]) {
+            if (!id.startsWith(prefix)) continue
+            this._tasks.delete(id)
+            removed++
+        }
+        if (removed > 0) this.scheduleDrain()
+        return removed
+    }
 }
 export const retryQueue = new RetryQueue()

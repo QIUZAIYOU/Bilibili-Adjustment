@@ -32,6 +32,15 @@ let cachedModels: AIModelOption[] | null = null
 let cachedModelsKey = ''
 let lastFetchTime = 0
 const CACHE_DURATION = 5 * 60 * 1000
+/** API Key 指纹（不落盘、不打印）：换 Key 后模型列表缓存自动失效，避免显示上一个账号的模型 */
+const apiKeyFingerprint = (key: string): string => {
+    let hash = 2166136261
+    for (let index = 0; index < key.length; index++) {
+        hash ^= key.charCodeAt(index)
+        hash = Math.imul(hash, 16777619)
+    }
+    return (hash >>> 0).toString(36)
+}
 // 广告识别输出的 token 上限与空响应判定见 src/utils/ai-response.ts
 // （3.31.0 起这里是写死的 2048：思考型模型把推理算进同一预算 → content 为空，故改为按是否思考型给预算）
 // ========== API Key 验证 ==========
@@ -85,7 +94,8 @@ export async function fetchModels (apiKey: string, provider = 'siliconflow', bas
     const logger = new LoggerService('AIService', { notify: false }) // 接口/网络瞬时失败：只进控制台，不弹通知条
     const config = PROVIDER_CONFIGS[provider] || PROVIDER_CONFIGS.siliconflow
     const effectiveBaseURL = (provider === 'custom' && baseURL ? baseURL : config.baseURL).replace(/\/$/, '')
-    const cacheKey = `${provider}|${effectiveBaseURL}`
+    // 带上 Key 指纹：同一 provider/baseURL 但用户换了 Key，可用模型集合可能不同
+    const cacheKey = `${provider}|${effectiveBaseURL}|${apiKeyFingerprint(apiKey)}`
     try {
         if (cachedModels && cachedModelsKey === cacheKey && Date.now() - lastFetchTime < CACHE_DURATION) {
             logger.debug('使用缓存的模型列表')
@@ -242,11 +252,16 @@ export class AIService {
     async initialize (): Promise<void> {
         if (this.#initialized) return
         try {
-            await ConfigService.initialize()
-            this.#initialized = true
+            await this.initializeStrict()
         } catch (error) {
             this.#logger.error('AIService初始化失败', error)
         }
+    }
+    /** 严格初始化：失败向上抛，供严格识别模式把「初始化失败」归为 failed 而不是 no-ad */
+    async initializeStrict (): Promise<void> {
+        if (this.#initialized) return
+        await ConfigService.initialize()
+        this.#initialized = true
     }
     async getModel (): Promise<string> {
         await this.initialize()
@@ -298,6 +313,29 @@ export class AIService {
         } catch (error) {
             this.#logger.error('广告段落识别失败', error)
             return []
+        }
+    }
+    /**
+     * 严格模式识别：把「AI 明确判断无广告」与「调用失败」区分开，供自动跳过链路使用。
+     *
+     * 原 `identifyAdvertisementSegments` 把所有失败吞成 `[]`，调用方无法区分它与「真的没广告」，
+     * 于是把失败结果写进本地 + 共享缓存（服务端 7 天负缓存），导致该视频长期不再识别 ——
+     * 这正是用户反馈「好几次未识别到广告」的根因之一。本方法返回 `ok` 标记：
+     * - `ok=true`：AI 正常作答，`segments` 可能是空数组（确认无广告，可写负缓存）；
+     * - `ok=false`：鉴权/额度/网络/解析失败，`segments` 恒为空，**不得写缓存**，交给重试。
+     *
+     * 保留原方法不动，避免影响「跳过片段管理」面板的既有调用。
+     */
+    async identifyAdvertisementSegmentsStrict (subtitlesJsonString: string): Promise<{ ok: boolean, segments: unknown[] }> {
+        try {
+            // 初始化失败也必须归入 failed：旧实现在 try 外吞掉初始化错误，
+            // 让调用方误以为「调用成功但无广告」，进而写进负缓存
+            await this.initializeStrict()
+            const segments = await this.identifyAdvertisementTimestamps(subtitlesJsonString)
+            return { ok: Array.isArray(segments), segments: Array.isArray(segments) ? segments : []}
+        } catch (error) {
+            this.#logger.error('广告段落识别失败（严格模式）', error)
+            return { ok: false, segments: []}
         }
     }
 }
@@ -404,12 +442,12 @@ export class UnifiedAIService extends AIService {
         const apiKey = await this.getApiKey()
         if (!apiKey) {
             this.#logger.error('API Key未配置')
-            return []
+            throw new Error('AI API Key 未配置')
         }
         const model = await this.getModel()
         if (!model) {
             this.#logger.error('模型未配置')
-            return []
+            throw new Error('AI 模型未配置')
         }
         const useCustomModel = await ConfigService.getValue('use_custom_model')
         // 思考型模型：自定义提供商 + deepseek 系模型才注入 thinking/reasoning_effort（保持既有口径）
@@ -449,10 +487,10 @@ export class UnifiedAIService extends AIService {
                 result = await request(retryResponseTokens(thinking))
             }
             let content = result.content
-            // 检查响应是否为空
+            // 检查响应是否为空（抛错而非返回空数组：严格模式据此判为「失败」，不写负缓存）
             if (!content || !content.trim()) {
                 this.#logger.error('AI响应内容为空（' + describeChatResult(result) + '）')
-                return []
+                throw new Error('AI 响应内容为空')
             }
             // 兼容 Markdown 代码块和空数组响应，再提取 JSON 数组。
             const normalizedContent = String(content || '')
@@ -462,7 +500,7 @@ export class UnifiedAIService extends AIService {
             // 检查规范化后的内容是否为空
             if (!normalizedContent) {
                 this.#logger.error('AI响应内容为空')
-                return []
+                throw new Error('AI 响应内容为空')
             }
             // 渐进式解析：原样 → 括号配平 → 格式修复 → 截断补全（见 parseJsonArrayLoose）
             let outcome = parseJsonArrayLoose(normalizedContent)
@@ -490,7 +528,7 @@ export class UnifiedAIService extends AIService {
                 '| 内容长度 ' + normalizedContent.length,
                 '| 原始内容：', normalizedContent
             )
-            return []
+            throw new Error('AI 响应 JSON 解析失败：' + ((lastError && lastError.message) || '未知错误'))
         } catch (error) {
             const httpErr = error as Partial<HttpError>
             if (httpErr.response) {
@@ -501,7 +539,8 @@ export class UnifiedAIService extends AIService {
                 // 网络/超时类失败（已自动重试仍失败）：降噪为一次 warn，避免频繁刷错误堆栈
                 this.#logger.warn('字幕分析失败（已重试）：' + ((error as { message?: string }).message || httpErr.code || error))
             }
-            return []
+            // 向上抛出：严格模式据此判为「失败」，交给重试队列；非严格模式由基类吞成 []
+            throw error
         }
     }
 }

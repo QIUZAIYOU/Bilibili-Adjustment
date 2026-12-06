@@ -23,8 +23,9 @@ const RUNTIME_DEFAULTS = {
  * 只有"改了就要当场生效、不能等刷新"的运行时项才在这里登记：
  * - `theme`：主题即时切换（ThemeManager 订阅）
  * - `home_video_preview`：首页视频预览开关（首页设置面板里一开就要立刻给卡片加按钮）
+ * - `up_blocklist_enabled`：全站 UP 主黑名单（main.ts 订阅后立即 init/destroy 跨页特性）
  */
-const LOCAL_EMIT_CONFIG_KEYS = new Set(['theme', 'home_video_preview'])
+const LOCAL_EMIT_CONFIG_KEYS = new Set(['theme', 'home_video_preview', 'up_blocklist_enabled'])
 /**
  * 迁移幂等标记（写在**旧库** IndexedDB 里，每个源各一份）
  * 不放在 GM 存储里：只看 GM 的标记会让第二个源误判「已迁移」而跳过自己库里的数据。

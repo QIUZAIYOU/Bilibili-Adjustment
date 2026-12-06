@@ -19,13 +19,11 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative } from 'node:path'
-
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SCAN_DIRS = ['src/shared/styles', 'src/shared/templates', 'src/components', 'src/ui']
 const EXT = /\.(js|ts|vue)$/
 const UNIT = /(?<![\w.-])(\d+(?:\.\d+)?)v([hw])\b/
 const SAFE_SELECTOR = /overlay|backdrop|mask|settings-nav/
-
 const files = []
 const walk = dir => {
     for (const name of readdirSync(dir)) {
@@ -43,12 +41,10 @@ for (const dir of SCAN_DIRS) {
         // 目录不存在就跳过
     }
 }
-
 /** 把注释替换成等长空格，保留行号 */
 const stripComments = text => text
     .replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '))
     .replace(/(^|[^:\w])\/\/[^\n]*/g, m => m.replace(/[^\n]/g, ' '))
-
 const problems = []
 let checked = 0
 for (const file of files) {
@@ -73,7 +69,6 @@ for (const file of files) {
         problems.push(`${where}  ${selector || '(无选择器)'} { ${prop}: ${value.trim()}; }`)
     }
 }
-
 if (problems.length) {
     console.error('[check-dialog-units] 发现未做缩放换算的视口单位（4K 下会被放大一倍）：')
     for (const p of problems) console.error(`  - ${p}`)

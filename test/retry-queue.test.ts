@@ -135,3 +135,17 @@ test('clear 会清空队列并取消已安排的重试', async () => {
     assert.equal(attempts, 0, 'clear 后不应再重试')
     assert.equal(queue.pending, false)
 })
+test('clearByPrefix 只清指定前缀，其它任务保留且重试节奏不丢', async () => {
+    const queue = new RetryQueue({ intervalMs: 40 })
+    let adAttempts = 0
+    let playerAttempts = 0
+    queue.register('ad-identify:BV1', async () => { adAttempts++ })
+    queue.register('player-mode:video', async () => { playerAttempts++ })
+    const removed = queue.clearByPrefix('ad-identify:')
+    assert.equal(removed, 1, '只应清掉广告识别任务')
+    assert.equal(queue.pending, true, '其它重试任务必须保留（旧实现 clear() 会误伤）')
+    await sleep(120)
+    assert.equal(adAttempts, 0, '被清掉的广告任务不应再执行')
+    assert.equal(playerAttempts, 1, '保留的任务仍按原节奏重试')
+    queue.clear()
+})

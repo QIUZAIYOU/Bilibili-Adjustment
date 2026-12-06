@@ -32,6 +32,7 @@ Thumbs.db
 npm-debug.log*
 pnpm-debug.log*
 # Dot directories
+.workbuddy/
 .codegraph/
 .freebuff/
 .history/

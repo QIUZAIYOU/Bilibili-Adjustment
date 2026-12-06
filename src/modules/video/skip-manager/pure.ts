@@ -17,9 +17,20 @@ export interface SkipCacheEntry {
     verified_by?: Array<number | null>
     version?: number
     last_updated?: number
+    /** 负缓存过期时间（毫秒时间戳）：AI 确认「无广告」的本地缓存只短期有效，避免误判长期钉死 */
+    expires_at?: number
     /** 锁定标记：服务端与本地面板分别用 1/0 与布尔表达 */
     locked?: boolean | number
     [key: string]: unknown
+}
+/** AI 确认「无广告」的本地负缓存有效期：24 小时（远短于服务端 7 天） */
+export const NO_AD_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+/** 判断广告缓存是否已过期（无 expires_at 的历史数据视为永不过期，保持向后兼容） */
+export const isAdCacheExpired = (entry: unknown, now = Date.now()): boolean => {
+    if (!entry || typeof entry !== 'object') return false
+    const expiresAt = (entry as { expires_at?: unknown }).expires_at
+    if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return false
+    return now >= expiresAt
 }
 /** 远程共享缓存 API */
 export const SKIP_CACHE_API = 'https://www.asifadeaway.com/UserScripts/bilibili/api/ad-cache.php'
@@ -231,6 +242,54 @@ export const createSkipMatcher = (segments: SkipSegment[], options: SkipMatcherO
     }
 }
 /**
+ * 视频加载完成时，判断「当前进度是否落在某个广告区间内」，并给出应跳转的目标秒数。
+ *
+ * 与 createSkipMatcher 的窗口匹配口径一致（`t + epsilon >= start && t < end`），
+ * 但这是**一次性、无状态**判定 —— 专供刚拿到片段（缓存/AI）时立即检查当前进度用：
+ * 进度记忆恢复、`#t=` 锚点、B 站官方续播都会把 currentTime 直接落到广告段内部，
+ * 此时 timeupdate 可能尚未触发，若只在监听里等下一帧就会漏跳（用户反馈的「加载完成时进度在广告里没跳」）。
+ *
+ * 边界处理：
+ * 1) 只跳「真正落在区间内」的进度：`t >= start && t < end`，容差仅用于起点侧（与 matcher 一致），
+ *    否则刚跳到 end 时会被再次判为命中造成来回跳；
+ * 2) 目标钳制到 duration，防止共享缓存里的异常 end 把播放器甩到结尾（与 handleTimeUpdate 一致）；
+ * 3) 若某段命中但 skipTo <= currentTime（如 duration 小于 end），返回 null，宁可不跳也不倒退。
+ *
+ * @returns {number|null} 应跳转到的秒数；不需要跳转返回 null
+ */
+/**
+ * 在**已排序/已合并**的片段里找加载判定目标（高频调用路径，避免重复 mergeSegments）。
+ * 调用方需保证 segments 已归一，例如直接传 createSkipMatcher().sortedSegments。
+ */
+export const findSkipTargetInSortedSegments = (
+    sortedSegments: SkipSegment[],
+    currentTime: number,
+    duration: number
+): number | null => {
+    if (!Number.isFinite(currentTime) || currentTime < 0) return null
+    const maxTime = Number.isFinite(duration) && duration > 0 ? duration : Number.POSITIVE_INFINITY
+    for (const segment of sortedSegments || []) {
+        if (currentTime >= segment.start && currentTime < segment.end) {
+            const skipTo = Math.min(segment.end, maxTime)
+            return Number.isFinite(skipTo) && skipTo > currentTime ? skipTo : null
+        }
+    }
+    return null
+}
+export const findSkipTargetAtLoaded = (
+    segments: SkipSegment[],
+    currentTime: number,
+    duration: number
+): number | null => findSkipTargetInSortedSegments(mergeSegments(segments || []), currentTime, duration)
+/** 判断一条字幕条目是否是中文 AI 字幕（lan 大小写不敏感，兼容 ai-zh / AI-ZH / zh-CN 等历史取值） */
+export const isChineseAiSubtitle = (subtitle: unknown): boolean => {
+    if (!subtitle || typeof subtitle !== 'object') return false
+    const lan = (subtitle as { lan?: unknown }).lan
+    if (typeof lan !== 'string') return false
+    const normalized = lan.toLowerCase()
+    return normalized === 'ai-zh' || normalized === 'zh-cn' || normalized === 'zh-hans' || normalized === 'zh'
+}
+/**
  * 归一化 AI / 用户输入的片段集合（报告 §4.6：结果经校验后再缓存与上传）
  *
  * 1) 丢弃非对象、缺字段、非数值、end <= start 的非法项；
@@ -252,4 +311,22 @@ export const sanitizeSegments = (segments: unknown): SkipSegment[] => {
         valid.push({ ...(item as Record<string, unknown>), start, end } as SkipSegment)
     }
     return mergeSegments(valid)
+}
+/**
+ * 识别结果分类（纯函数，便于单测）：把「找到了广告片段」「确认无广告」「调用失败」分开。
+ *
+ * 背景（用户多次反馈「未识别到广告」）：旧实现把 AI 超时/鉴权失败/JSON 解析失败返回的 `[]`
+ * 当成「确认无广告」写进本地 + 共享缓存，服务端还有 7 天负缓存 TTL，导致该视频长期不再尝试识别。
+ * 区分口径：
+ * - `ok=false`（调用抛错/返回非数组）→ `failed`，**不写缓存**，交给重试；
+ * - `ok=true` 且没有有效片段 → `no-ad`，可以写缓存（确认为负缓存）；
+ * - `ok=true` 且有有效片段 → `found`，写缓存并应用跳过。
+ *
+ * @param raw AI 返回的原始结果
+ * @param ok  本次 AI 调用是否成功完成（未抛错且返回了数组）
+ */
+export type IdentifyOutcome = 'found' | 'no-ad' | 'failed'
+export const classifyIdentifyResult = (raw: unknown, ok: boolean): IdentifyOutcome => {
+    if (!ok || !Array.isArray(raw)) return 'failed'
+    return sanitizeSegments(raw).length > 0 ? 'found' : 'no-ad'
 }

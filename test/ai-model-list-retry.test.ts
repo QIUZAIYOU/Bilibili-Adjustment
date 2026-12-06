@@ -9,8 +9,8 @@ const { fetchModels } = await import('@/services/ai.service')
  *
  * 旧实现写 `retries: 1`（只试 2 次），网络差时设置面板直接显示回退列表；
  * 现按预算重试（默认 30 秒，退避递增）。这里注入很小的预算，毫秒级验证重试确实发生。
- * ⚠️ 每个用例用不同的自定义 baseURL：模型列表带进程级缓存（缓存键 = provider|baseURL），
- * 换 baseURL 才能保证互不干扰；自定义提供商没有内置回退列表，故失败路径只断言"不抛错、返回数组"。
+ * ⚠️ 每个用例用不同的自定义 baseURL：模型列表带进程级缓存（缓存键 = provider|baseURL|Key 指纹），
+ * 换 baseURL / Key 才能保证互不干扰；自定义提供商没有内置回退列表，故失败路径只断言"不抛错、返回数组"。
  */
 const withFetch = async (handler: () => Response, run: () => Promise<unknown>): Promise<number> => {
     const originalFetch = globalThis.fetch
@@ -62,4 +62,20 @@ test('模型列表：网络错误按预算重试后回退内置列表', async ()
         assert.ok(models.length > 0, 'siliconflow 有内置回退列表')
     })
     assert.ok(calls > 2, `网络错误也应按预算重试，实际 ${calls} 次`)
+})
+test('模型列表：换 API Key 后缓存失效，同 Key 才复用列表', async () => {
+    const url = 'https://key-fingerprint.test'
+    const firstCalls = await withFetch(() => okResponse(), async () => {
+        await fetchModels('sk-one', 'custom', url)
+    })
+    assert.equal(firstCalls, 1)
+    const secondCalls = await withFetch(() => okResponse(), async () => {
+        await fetchModels('sk-two', 'custom', url)
+    })
+    assert.equal(secondCalls, 1, '换 Key 应重新拉取，不能显示上一把 Key 可见的模型')
+    const cachedCalls = await withFetch(() => { throw new Error('不应发起请求') }, async () => {
+        const models = await fetchModels('sk-two', 'custom', url)
+        assert.equal(models.length, 1)
+    })
+    assert.equal(cachedCalls, 0, '同 Key 同地址应命中缓存')
 })

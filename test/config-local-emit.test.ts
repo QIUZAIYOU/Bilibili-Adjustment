@@ -37,6 +37,9 @@ test('setValue 对「运行时即时生效项」在本页广播 config:changed',
         await ConfigService.setValue('theme', 'night')
         assert.deepEqual(seen, ['theme'], '主题也要立刻广播（主题即时切换依赖它）')
         seen.length = 0
+        await ConfigService.setValue('up_blocklist_enabled', true)
+        assert.deepEqual(seen, ['up_blocklist_enabled'], '黑名单开关也要立刻广播（main.ts 据此即时 init/destroy 跨页特性）')
+        seen.length = 0
         await ConfigService.setValue('is_vip', true)
         assert.deepEqual(seen, [], '不在白名单里的键不广播（本页不需要即时反应，避免无谓的全局事件）')
     } finally {

@@ -119,7 +119,7 @@ export const videoSettingsConfig: SettingItemSchema[] = [
                 id: 'up_blocklist_enabled',
                 type: 'checkbox',
                 label: '启用 UP 主黑名单',
-                tips: '开启后全站视频卡片不再显示名单内 UP 主的视频；命中名单的空间页会盖上监狱门遮罩。点「管理名单」添加或移除。默认关闭，修改后刷新页面生效',
+                tips: '开启后全站视频卡片不再显示名单内 UP 主的视频；命中名单的空间页会盖上监狱门遮罩。点「管理名单」添加或移除。默认关闭，修改后立即生效',
                 hasActionButton: true,
                 actionButtonText: '管理名单',
                 defaultValue: false
