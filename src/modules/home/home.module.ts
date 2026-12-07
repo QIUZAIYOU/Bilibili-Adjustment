@@ -1,29 +1,45 @@
 import { eventBus } from '@/core/event-bus'
 import { storageService } from '@/services/storage.service'
 import { LoggerService } from '@/services/logger.service'
-import { executeFunctionsSequentially, insertStyleToDocument, addEventListenerToElement } from '@/utils/common'
+import { executeFunctionsSequentially, insertStyleToDocument } from '@/utils/common'
 import { elementSelectors } from '@/shared/element-selectors'
 import { EVENT_NAMES } from '@/shared/constants'
 import { homeStyles } from '@/shared/styles/home-page'
 import { homeHistoryFeatures } from './history'
 import { homePaidMarkFeatures } from './paid-mark'
+import { captureRecommendCards, cardIdentitySet, isSameCardSet } from './history-capture'
+import type { RecommendCardSnapshot } from './history-capture'
 import { insertHomeSettingsButton, removeHomeSettingsButton } from './settings-button'
 import { retryQueue } from '@/utils/retry-queue'
 import { SettingsDialogHost } from '@/components/settings-dialog'
 const logger = new LoggerService('HomeModule')
 /** 设置弹窗宿主：首页也挂一个（复用播放页那套 schema，首页功能开关都在里面） */
 const settingsComponent = new SettingsDialogHost()
+/** 一次性换卡观察器：等 B 站把新批次 patch 完再记录 */
+interface HomeRollWatcher {
+    observer: MutationObserver | null
+    settleTimer: ReturnType<typeof setTimeout> | null
+    deadlineTimer: ReturnType<typeof setTimeout> | null
+    cleanup: () => void
+}
 /** 首页模块实例上下文（名与方法由本对象与展开的 features 提供） */
 interface HomeModuleContext {
     name: string
     userConfigs: Record<string, unknown>
     _cleanup: Array<() => void>
+    _disposed: boolean
+    _pendingSnapshots: RecommendCardSnapshot[][]
+    _pruneTimer?: ReturnType<typeof setTimeout> | null
+    _rollWatcher?: HomeRollWatcher | null
     _historyListClickBound?: boolean
     _historySearchCleanup?: (() => void) | null
     preFunctions: () => Promise<void>
     handleExecuteFunctionsSequentially: () => void
     initEventListeners: () => Promise<void>
-    setRecordRecommendVideoHistory: () => Promise<void>
+    onRecommendRollClick: () => Promise<void>
+    armRecommendChangeWatcher: (before: RecommendCardSnapshot[]) => void
+    cancelRecommendChangeWatcher: () => void
+    setRecordRecommendVideoHistory: (snapshot?: RecommendCardSnapshot[]) => Promise<void>
     markRecommendVideoPaidStatus: () => Promise<void>
     generatorIndexRecommendVideoHistoryContents: () => Promise<void>
     insertIndexRecommendVideoHistoryPopover: () => Promise<void>
@@ -35,12 +51,22 @@ export default {
     ...homePaidMarkFeatures,
     async install (this: HomeModuleContext): Promise<void> {
         this._cleanup = []
+        this._disposed = false
+        this._pendingSnapshots = []
         this._cleanup.push(eventBus.on(EVENT_NAMES.APP_READY, async () => {
             logger.info('首页模块｜已加载')
             await this.preFunctions()
         }))
     },
     async uninstall (this: HomeModuleContext): Promise<void> {
+        // 先置位：在途写入、排队批次、防抖清理与观察器回调都会在此后直接返回
+        this._disposed = true
+        this.cancelRecommendChangeWatcher()
+        this._pendingSnapshots = []
+        if (this._pruneTimer) {
+            clearTimeout(this._pruneTimer)
+            this._pruneTimer = null
+        }
         this._cleanup?.forEach(cleanup => cleanup())
         this._cleanup = []
         // 设置弹窗宿主：释放 Vue 实例与 resize/nav 监听（2026-10-23 审查发现）
@@ -89,15 +115,72 @@ export default {
         logger.debug('首页设置入口丨已就绪')
     },
     async initEventListeners (this: HomeModuleContext): Promise<void> {
-        const indexRecommendVideoRollButton = await elementSelectors.wait('indexRecommendVideoRollButton')
-        const cleanup = addEventListenerToElement(indexRecommendVideoRollButton, 'click', async () => {
-            await executeFunctionsSequentially([
-                () => this.setRecordRecommendVideoHistory(),
-                () => this.markRecommendVideoPaidStatus(),
-                () => this.generatorIndexRecommendVideoHistoryContents()
-            ])
+        // 事件委托到 document：B 站改版替换按钮节点后监听依然有效，也不再依赖 3s 等待窗口。
+        // 必须排除脚本自己插进同一容器的「历史记录」按钮（它有相同的 .roll-btn class）。
+        const rollSelector = elementSelectors.CSS('indexRecommendVideoRollButton') as string
+        if (!rollSelector) return
+        const onClick = (event: Event): void => {
+            const target = event.target as Element | null
+            if (!target || typeof target.closest !== 'function') return
+            const button = target.closest(rollSelector)
+            if (!button || button.id === 'indexRecommendVideoHistoryOpenButton') return
+            void this.onRecommendRollClick()
+        }
+        document.addEventListener('click', onClick)
+        this._cleanup.push(() => document.removeEventListener('click', onClick))
+    },
+    /** 换一换：先记旧批次，再等新卡片落定后记新批次 */
+    async onRecommendRollClick (this: HomeModuleContext): Promise<void> {
+        // 面板刷新放在最前，不被两步网络请求挡住（点开历史立刻能看到点击时刻的库）
+        void this.generatorIndexRecommendVideoHistoryContents().catch(error => logger.warn('首页推荐历史｜面板刷新失败', error))
+        const before = captureRecommendCards()
+        this.armRecommendChangeWatcher(before)
+        await this.setRecordRecommendVideoHistory(before)
+    },
+    /**
+     * 一次性的换卡观察器：B 站自己的 handler 是异步 patch DOM 的，click 回调同步读到的必然是旧卡片。
+     * 等卡片集合按视频身份真正变化、并且 DOM 静止 150ms 后再读新批次。
+     * 8s 超时兜底（接口失败/无新卡）后自动出队，不会长期挂着观察器。
+     */
+    armRecommendChangeWatcher (this: HomeModuleContext, before: RecommendCardSnapshot[]): void {
+        this.cancelRecommendChangeWatcher()
+        if (this._disposed || typeof MutationObserver === 'undefined') return
+        const container = elementSelectors.get('indexRecommendContainer')
+        if (!container) return
+        const beforeIds = cardIdentitySet(before)
+        const watcher: HomeRollWatcher = { observer: null, settleTimer: null, deadlineTimer: null, cleanup: () => {} }
+        let done = false
+        watcher.cleanup = () => {
+            if (done) return
+            done = true
+            watcher.observer?.disconnect()
+            if (watcher.settleTimer) clearTimeout(watcher.settleTimer)
+            if (watcher.deadlineTimer) clearTimeout(watcher.deadlineTimer)
+            if (this._rollWatcher === watcher) this._rollWatcher = null
+        }
+        const finish = (shouldCheck: boolean): void => {
+            watcher.cleanup()
+            if (!shouldCheck || this._disposed) return
+            const after = captureRecommendCards()
+            if (!after.length || isSameCardSet(beforeIds, cardIdentitySet(after))) return
+            void (async () => {
+                await this.setRecordRecommendVideoHistory(after)
+                // 新批次入库后立刻刷新面板，付费标记走网络，不能排在面板前面
+                void this.generatorIndexRecommendVideoHistoryContents().catch(error => logger.warn('首页推荐历史｜面板刷新失败', error))
+                await this.markRecommendVideoPaidStatus()
+            })()
+        }
+        watcher.observer = new MutationObserver(() => {
+            if (watcher.settleTimer) clearTimeout(watcher.settleTimer)
+            watcher.settleTimer = setTimeout(() => finish(true), 150)
         })
-        this._cleanup.push(cleanup)
+        watcher.observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ['href']})
+        watcher.deadlineTimer = setTimeout(() => finish(false), 8000)
+        this._rollWatcher = watcher
+    },
+    cancelRecommendChangeWatcher (this: HomeModuleContext): void {
+        this._rollWatcher?.cleanup()
+        this._rollWatcher = null
     },
     handleExecuteFunctionsSequentially (this: HomeModuleContext): void {
         const functions = [

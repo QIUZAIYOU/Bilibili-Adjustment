@@ -9,6 +9,8 @@ import { createElementAndInsert, addEventListenerToElement, enablePopoverLightDi
 import { chunk } from '@/utils/lodash-lite'
 import { mountHomeHistoryPanel } from '@/ui/home'
 import { sortAndDedupeHistoryRecords, findDuplicateHistoryRecords } from './history-records'
+import { captureRecommendCards, nextBatchId, isHomeHistoryRecord } from './history-capture'
+import type { RecommendCardSnapshot } from './history-capture'
 const logger = new LoggerService('HomeModule')
 /** 首页推荐视频信息子集（记录用） */
 interface HistoryVideoInfo {
@@ -25,13 +27,16 @@ interface HistoryVideoInfo {
 interface HomeHistoryContext {
     userConfigs: Record<string, unknown>
     _cleanup: Array<() => void>
+    _disposed: boolean
     _recordingPromise?: Promise<void> | null
-    _pendingRecord?: boolean
+    /** 待写批次队列：布尔哨兵会在连续点击时丢中间批次，且重跑时刻与点击脱钩 */
+    _pendingSnapshots: RecommendCardSnapshot[][]
+    _pruneTimer?: ReturnType<typeof setTimeout> | null
     _historyPanel?: { unmount: () => void } | null
     _historySearchCleanup?: (() => void) | null
     _historyListClickBound?: boolean
     clearRecommendVideoHistory: () => Promise<void>
-    setRecordRecommendVideoHistory: () => Promise<void>
+    setRecordRecommendVideoHistory: (snapshot?: RecommendCardSnapshot[]) => Promise<void>
     generatorIndexRecommendVideoHistoryContents: () => Promise<void>
     /** 插入首页推荐历史入口按钮（重试队列在锚点未就绪时会回调它） */
     insertIndexRecommendVideoHistoryPopover: () => Promise<void>
@@ -63,84 +68,98 @@ const pruneDuplicateHistoryRecords = async (rawList: unknown): Promise<number> =
         return 0
     }
 }
-export const homeHistoryFeatures = {
-    async setRecordRecommendVideoHistory (this: HomeHistoryContext): Promise<void> {
-        // 正在记录时排队，记录完成后自动补记最新推荐，避免连续点击「换一换」丢记录
-        if (this._recordingPromise) {
-            this._pendingRecord = true
-            return
+/** 去重清理防抖：一次换一换会写两批，没必要每批都全量读库 + 删旧行 */
+const schedulePrune = (ctx: HomeHistoryContext): void => {
+    if (ctx._pruneTimer) return
+    ctx._pruneTimer = setTimeout(() => {
+        ctx._pruneTimer = null
+        if (ctx._disposed) return
+        void storageService.getAllRaw('index').then(pruneDuplicateHistoryRecords)
+    }, 1000)
+}
+/** 把一批快照写进存储；快照在调用时就已固定，不受后续 DOM 变化影响 */
+const writeBatch = async (ctx: HomeHistoryContext, cards: RecommendCardSnapshot[], sessionTimestamp: number): Promise<void> => {
+    const fetchVideoInfo = async (url: string): Promise<HistoryVideoInfo | null | undefined> => {
+        try {
+            return await biliApis.getVideoInformation('video', biliApis.getCurrentVideoID(url)) as HistoryVideoInfo | null | undefined
+        } catch (error) {
+            // 偶发网络失败重试一次，避免单次失败丢记录
+            logger.debug('首页记录｜获取视频信息失败，重试一次', error)
+            return await biliApis.getVideoInformation('video', biliApis.getCurrentVideoID(url)) as HistoryVideoInfo | null | undefined
         }
-        const sessionTimestamp = Date.now()
-        const allCards = elementSelectors.queryAll('indexRecommendCards')
-        const adCardSelector = elementSelectors.CSS('indexRecommendAdCard') as string
-        const cardLinkSelector = elementSelectors.CSS('indexRecommendCardLink') as string
-        const cardTitleSelector = elementSelectors.CSS('indexRecommendCardTitle') as string
-        const recordRecommendVideos = [...allCards]
-            .filter(card => !card.querySelector(adCardSelector))
-            .map((video, index) => ({ video, order: index }))
-        // 冷启动时首页推荐卡片可能还没渲染出来：旧实现会静默返回，表现为「首次打开不记录」。
-        // 加入重试队列等卡片出现（重试函数在仍未就绪时抛错，以留在队列里继续重试）。
-        if (!recordRecommendVideos.length) {
+    }
+    const entries: Array<{ key: string, value: Record<string, unknown> }> = []
+    // 分批并发获取视频信息，替代串行请求解决记录滞后
+    for (const batch of chunk(cards, 4)) {
+        await Promise.allSettled(batch.map(async ({ url, title, order }) => {
+            if (ctx._disposed) return
+            if (!location.host.includes('bilibili.com') || url.includes('cm.bilibili.com')) return
+            let videoInfo: HistoryVideoInfo | null | undefined
+            try {
+                videoInfo = await fetchVideoInfo(url)
+            } catch { /* 获取失败则仅记录 DOM 基础信息，保证不丢记录 */ }
+            if (ctx._disposed) return
+            // 分类名：B 站 x/web-interface/view 已不再返回 tname / tname_v2（2026-10 实测均为空
+            // 字符串），只剩数字分区 ID，故用内置分区表按老体系 tid 反查（tid_v2 是另一套
+            // ID 体系、与老表数值重叠，不能拿来查表）。
+            const category = videoInfo ? getRegionName(videoInfo.tid) : ''
+            const historyKey = `${videoInfo?.bvid || videoInfo?.aid || url}::${sessionTimestamp}`
+            entries.push({
+                key: historyKey,
+                value: {
+                    title,
+                    tid: videoInfo?.tid || '',
+                    tid_v2: videoInfo?.tid_v2 || '',
+                    tname: videoInfo?.tname || '',
+                    tname_v2: videoInfo?.tname_v2 || '',
+                    category,
+                    url,
+                    pic: videoInfo?.pic || '',
+                    author: videoInfo?.owner?.name || '未知作者',
+                    order,
+                    sessionTimestamp
+                }
+            })
+        }))
+    }
+    if (ctx._disposed || !entries.length) return
+    // 单事务写入，替代逐条 set（换一换一次最多 11 条，逐条写会放大事务往返）
+    await storageService.batchSet('index', entries)
+}
+export const homeHistoryFeatures = {
+    async setRecordRecommendVideoHistory (this: HomeHistoryContext, snapshot?: RecommendCardSnapshot[]): Promise<void> {
+        if (this._disposed) return
+        // 传入快照时不再读 DOM：调用方已在确定的时刻采过样，后续 B 站怎么 patch 都不会改变这一批
+        const cards = snapshot ?? captureRecommendCards()
+        if (!cards.length) {
             logger.warn('首页视频推荐历史｜未找到推荐卡片，已加入重试队列（3 分钟内持续重试）')
             retryQueue.register('homeRecordHistory', () => {
-                if (!elementSelectors.queryAll('indexRecommendCards').length) throw new Error('推荐卡片仍未就绪')
+                if (!captureRecommendCards().length) throw new Error('推荐卡片仍未就绪')
                 return this.setRecordRecommendVideoHistory()
             })
             return
         }
-        const fetchVideoInfo = async (url: string): Promise<HistoryVideoInfo | null | undefined> => {
-            try {
-                return await biliApis.getVideoInformation('video', biliApis.getCurrentVideoID(url)) as HistoryVideoInfo | null | undefined
-            } catch (error) {
-                // 偶发网络失败重试一次，避免单次失败丢记录
-                logger.debug('首页记录｜获取视频信息失败，重试一次', error)
-                return await biliApis.getVideoInformation('video', biliApis.getCurrentVideoID(url)) as HistoryVideoInfo | null | undefined
-            }
+        if (this._recordingPromise) {
+            // 正在记录时排队，记录完成后逐批补记，避免连续点击丢记录或把后一批写成前一批
+            this._pendingSnapshots.push(cards)
+            return
         }
         this._recordingPromise = (async (): Promise<void> => {
             try {
-                // 分批并发获取视频信息，替代串行请求解决记录滞后
-                for (const batch of chunk(recordRecommendVideos, 4)) {
-                    await Promise.allSettled(batch.map(async ({ video, order }) => {
-                        const url = (video.querySelector(cardLinkSelector) as HTMLAnchorElement | null)?.href
-                        const title = (video.querySelector(cardTitleSelector) as HTMLElement | null)?.title
-                        if (!location.host.includes('bilibili.com') || !url || url.includes('cm.bilibili.com') || !title) return
-                        let videoInfo: HistoryVideoInfo | null | undefined
-                        try {
-                            videoInfo = await fetchVideoInfo(url)
-                        } catch { /* 获取失败则仅记录 DOM 基础信息，保证不丢记录 */ }
-                        // 分类名：B 站 x/web-interface/view 已不再返回 tname / tname_v2（2026-10 实测均为空
-                        // 字符串），只剩数字分区 ID，故用内置分区表按老体系 tid 反查（tid_v2 是另一套
-                        // ID 体系、与老表数值重叠，不能拿来查表）。
-                        const category = videoInfo ? getRegionName(videoInfo.tid) : ''
-                        const historyKey = `${videoInfo?.bvid || videoInfo?.aid || url}::${sessionTimestamp}`
-                        await storageService.set('index', historyKey, {
-                            title,
-                            tid: videoInfo?.tid || '',
-                            tid_v2: videoInfo?.tid_v2 || '',
-                            tname: videoInfo?.tname || '',
-                            tname_v2: videoInfo?.tname_v2 || '',
-                            category,
-                            url,
-                            pic: videoInfo?.pic || '',
-                            author: videoInfo?.owner?.name || '未知作者',
-                            order,
-                            sessionTimestamp
-                        })
-                    }))
+                await writeBatch(this, cards, nextBatchId())
+                while (this._pendingSnapshots.length && !this._disposed) {
+                    await writeBatch(this, this._pendingSnapshots.shift()!, nextBatchId())
                 }
-                logger.info('首页视频推荐历史｜已记录')
+                if (!this._disposed) {
+                    logger.info('首页视频推荐历史｜已记录')
+                    schedulePrune(this)
+                }
             } finally {
                 this._recordingPromise = null
-                if (this._pendingRecord) {
-                    this._pendingRecord = false
-                    this.setRecordRecommendVideoHistory()
-                }
+                if (this._disposed) this._pendingSnapshots = []
             }
         })()
         await this._recordingPromise
-        // 本次写入后立刻清掉同一视频的旧行：否则每被推荐一次就多一行，库只增不减
-        await pruneDuplicateHistoryRecords(await storageService.getAllRaw('index'))
     },
     async insertIndexRecommendVideoHistoryPopover (this: HomeHistoryContext): Promise<void> {
         // 幂等：已经插过按钮就不再重复插入
@@ -202,7 +221,19 @@ export const homeHistoryFeatures = {
         this._cleanup.push(cleanup)
     },
     async clearRecommendVideoHistory (this: HomeHistoryContext): Promise<void> {
-        await storageService.clear('index')
+        // 只删首页历史键。index 库还存着 UP 黑名单的旧版迁移键，整库 clear 会把它们一起抹掉。
+        const raw = await storageService.getAllRaw('index')
+        const keys = raw
+            .filter(item => isHomeHistoryRecord(item as { key?: unknown, value?: unknown }))
+            .map(item => item.key)
+            .filter((key): key is string => key !== null && key !== undefined && String(key) !== '')
+            .map(String)
+        if (keys.length) await storageService.batchRemove('index', keys)
+        this._pendingSnapshots = []
+        if (this._pruneTimer) {
+            clearTimeout(this._pruneTimer)
+            this._pruneTimer = null
+        }
         const popover = document.getElementById('indexRecommendVideoHistoryPopover')
         if (popover) {
             popover.hidePopover()

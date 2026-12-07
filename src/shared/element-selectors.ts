@@ -105,8 +105,9 @@ const CSS_MAP: Record<string, string> = {
     // ===== 以下为从各模块里迁出的硬编码 B 站页面特征（2026-09-24 热更审计）=====
     // 约定：模块里**不允许**再写死 B 站页面选择器，一律走注册表，B 站改版时改服务器上的
     // hot-config/selectors.js 即可生效，不必发版；本文件是这些选择器的唯一真源。
-    // 首页推荐卡片（历史记录 / 付费标记）：原始前 11 个卡片、容器、卡片内部结构与广告标记
-    indexRecommendCards: '.recommended-container_floor-aside .feed-card:nth-child(-n+11)',
+    // 首页推荐卡片（历史记录 / 付费标记）：容器、卡片内部结构与广告标记。
+    // 不再用 nth-child(-n+11) 截断：广告占位会导致实际只取到 8～9 张视频；上限改由采集侧按「非广告卡」计数。
+    indexRecommendCards: '.recommended-container_floor-aside .feed-card',
     indexRecommendContainer: '.recommended-container_floor-aside',
     indexRecommendAdCard: '[class*="-ad"]',
     indexRecommendCardLink: 'a',

@@ -78,7 +78,8 @@ const props = withDefaults(defineProps<{
     searchInput: null
 })
 const selectedTag = ref('')
-const keyword = ref('')
+// 换一换会卸载重建面板；搜索框还在页面上，重置组件时沿用它的当前值，避免过滤条件凭空消失
+const keyword = ref((props.searchInput as HTMLInputElement | null)?.value || '')
 const visibleCount = ref(PAGE_SIZE)
 const isLoading = ref(false)
 const listEl = ref<HTMLElement | null>(null)
