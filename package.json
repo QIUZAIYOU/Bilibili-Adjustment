@@ -61,7 +61,13 @@
     },
     "overrides": {
         "cross-spawn": "7.1.2",
-        "@vercel/blob": "2.4.0"
+        "@vercel/blob": "2.4.0",
+        "@typescript-eslint/typescript-estree": {
+            "minimatch": "^11.0.10"
+        },
+        "javascript-obfuscator": {
+            "minimatch": "^11.0.10"
+        }
     },
     "allowScripts": {
         "puppeteer": true,
