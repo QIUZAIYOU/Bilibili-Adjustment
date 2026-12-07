@@ -39,6 +39,13 @@ export const captureRecommendCards = (): RecommendCardSnapshot[] => {
 /** 快照的视频身份集合（与展示/去重同源，链接形态差异不会影响比对） */
 export const cardIdentitySet = (cards: RecommendCardSnapshot[]): Set<string> =>
     new Set(cards.map(card => historyIdentity({ url: card.url })))
+/**
+ * 有序身份签名：保留页面顺序，顺序变化也算新批次。
+ * B 站「换一换」经常复用同一批视频、只调整展示顺序；只看集合会把这种变化误判成「没换」，
+ * 于是新顺序永远不入库，历史里的排列和用户眼前看到的不一致。
+ */
+export const cardOrderSignature = (cards: RecommendCardSnapshot[]): string =>
+    JSON.stringify(cards.map(card => historyIdentity({ url: card.url })))
 /** 两批卡片是否是同一批（集合相等；空集合不算有效变化） */
 export const isSameCardSet = (before: Set<string>, after: Set<string>): boolean => {
     if (after.size === 0) return true

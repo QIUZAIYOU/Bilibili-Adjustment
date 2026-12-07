@@ -8,7 +8,7 @@ import { getTemplates } from '@/shared/templates'
 import { createElementAndInsert, addEventListenerToElement, enablePopoverLightDismiss } from '@/utils/common'
 import { chunk } from '@/utils/lodash-lite'
 import { mountHomeHistoryPanel } from '@/ui/home'
-import { sortAndDedupeHistoryRecords, findDuplicateHistoryRecords } from './history-records'
+import { sortAndDedupeHistoryRecords } from './history-records'
 import { captureRecommendCards, nextBatchId, isHomeHistoryRecord } from './history-capture'
 import type { RecommendCardSnapshot } from './history-capture'
 const logger = new LoggerService('HomeModule')
@@ -29,54 +29,25 @@ interface HomeHistoryContext {
     _cleanup: Array<() => void>
     _disposed: boolean
     _recordingPromise?: Promise<void> | null
-    /** 待写批次队列：布尔哨兵会在连续点击时丢中间批次，且重跑时刻与点击脱钩 */
-    _pendingSnapshots: RecommendCardSnapshot[][]
-    _pruneTimer?: ReturnType<typeof setTimeout> | null
+    /** 待写批次队列：ID 在采集时刻决定，写入顺序变化也不会打乱展示顺序 */
+    _pendingSnapshots: Array<{ cards: RecommendCardSnapshot[], batchId: number }>
+    /** 面板刷新串行链：并发渲染会让旧数据覆盖新数据，所有刷新必须排队 */
+    _panelRenderChain?: Promise<void> | null
     _historyPanel?: { unmount: () => void } | null
     _historySearchCleanup?: (() => void) | null
     _historyListClickBound?: boolean
     clearRecommendVideoHistory: () => Promise<void>
     setRecordRecommendVideoHistory: (snapshot?: RecommendCardSnapshot[]) => Promise<void>
     generatorIndexRecommendVideoHistoryContents: () => Promise<void>
+    refreshHistoryPanel: () => Promise<void>
     /** 插入首页推荐历史入口按钮（重试队列在锚点未就绪时会回调它） */
     insertIndexRecommendVideoHistoryPopover: () => Promise<void>
 }
 /**
- * 清理库里「同一视频的旧记录」（展示侧只认最新一条，留着的旧行永远不可见，只会越积越多）。
- *
- * 为什么需要：存储 key 是 `${bvid||aid||url}::${sessionTimestamp}`，同一视频每次被推荐都会新增一行，
- * 而展示侧按**视频身份**去重 —— 于是库里长期存在大量不可见重复行，且一旦身份判定漏了
- * （历史实现按 url 字符串比，tracking 参数/尾斜杠/分 P 不同就漏）就会在列表里冒出来。
- * 这里按与展示完全同源的规则删掉旧行：批次时间最新、同批次内页面顺序靠前的那条保留。
- * @param {Array<{key: string, value: object}>} rawList storageService.getAllRaw('index') 的结果
- * @returns {Promise<number>} 实际清理（提交删除事务）的条数
+ * 数量提醒阈值：达到后提示用户「记录较多，建议清空」。
+ * 每批最多 11 条，200 条约等于 18 次换一换；超过这个量用户已经很难在列表里定位视频。
  */
-const pruneDuplicateHistoryRecords = async (rawList: unknown): Promise<number> => {
-    const duplicates = findDuplicateHistoryRecords(rawList)
-    if (!duplicates.length) return 0
-    try {
-        // 明细先落日志再删：保留「哪两条被判为同一视频」的现场，便于回溯判定是否过宽
-        logger.debug(
-            `首页视频推荐历史｜清理重复记录 ${duplicates.length} 条（同一视频只留最新一条）`,
-            duplicates.map(item => `${item.identity} 删[${item.title || item.url}](${item.url}) 留[${item.keptKey}]`).join(' ｜ ')
-        )
-        await storageService.batchRemove('index', duplicates.map(item => item.key))
-        return duplicates.length
-    } catch (error) {
-        // 清理失败不影响展示（展示侧本来就会去重）
-        logger.warn('首页视频推荐历史｜清理重复记录失败', error)
-        return 0
-    }
-}
-/** 去重清理防抖：一次换一换会写两批，没必要每批都全量读库 + 删旧行 */
-const schedulePrune = (ctx: HomeHistoryContext): void => {
-    if (ctx._pruneTimer) return
-    ctx._pruneTimer = setTimeout(() => {
-        ctx._pruneTimer = null
-        if (ctx._disposed) return
-        void storageService.getAllRaw('index').then(pruneDuplicateHistoryRecords)
-    }, 1000)
-}
+export const HISTORY_SIZE_HINT_THRESHOLD = 200
 /** 把一批快照写进存储；快照在调用时就已固定，不受后续 DOM 变化影响 */
 const writeBatch = async (ctx: HomeHistoryContext, cards: RecommendCardSnapshot[], sessionTimestamp: number): Promise<void> => {
     const fetchVideoInfo = async (url: string): Promise<HistoryVideoInfo | null | undefined> => {
@@ -139,21 +110,22 @@ export const homeHistoryFeatures = {
             })
             return
         }
+        // 批次 ID 在「采集/入队那一刻」分配，而不是等网络请求真正写库时才分配。
+        // 否则一次慢请求期间又来了新批次，重试或队列排空时生成的 ID 会反过来，
+        // 让旧批次时间戳更大、排在新批次前面（用户看到「新批次没置顶」）。
+        const batchId = nextBatchId()
         if (this._recordingPromise) {
-            // 正在记录时排队，记录完成后逐批补记，避免连续点击丢记录或把后一批写成前一批
-            this._pendingSnapshots.push(cards)
+            this._pendingSnapshots.push({ cards, batchId })
             return
         }
         this._recordingPromise = (async (): Promise<void> => {
             try {
-                await writeBatch(this, cards, nextBatchId())
+                await writeBatch(this, cards, batchId)
                 while (this._pendingSnapshots.length && !this._disposed) {
-                    await writeBatch(this, this._pendingSnapshots.shift()!, nextBatchId())
+                    const { cards: queued, batchId: queuedId } = this._pendingSnapshots.shift()!
+                    await writeBatch(this, queued, queuedId)
                 }
-                if (!this._disposed) {
-                    logger.info('首页视频推荐历史｜已记录')
-                    schedulePrune(this)
-                }
+                if (!this._disposed) logger.info('首页视频推荐历史｜已记录')
             } finally {
                 this._recordingPromise = null
                 if (this._disposed) this._pendingSnapshots = []
@@ -216,7 +188,7 @@ export const homeHistoryFeatures = {
             popover.showPopover()
             // 等待 DOM 更新后再渲染内容
             await new Promise(resolve => requestAnimationFrame(resolve))
-            this.generatorIndexRecommendVideoHistoryContents()
+            void this.refreshHistoryPanel().catch(error => logger.warn('首页推荐历史｜面板刷新失败', error))
         })
         this._cleanup.push(cleanup)
     },
@@ -230,17 +202,31 @@ export const homeHistoryFeatures = {
             .map(String)
         if (keys.length) await storageService.batchRemove('index', keys)
         this._pendingSnapshots = []
-        if (this._pruneTimer) {
-            clearTimeout(this._pruneTimer)
-            this._pruneTimer = null
-        }
+        this._panelRenderChain = null
         const popover = document.getElementById('indexRecommendVideoHistoryPopover')
         if (popover) {
             popover.hidePopover()
         }
     },
     /**
-     * 渲染弹窗内容：宿主负责读库、排序去重与标题计数，列表区（分类栏 + 视频列表 +
+     * 面板刷新串行入口：所有刷新请求排成一条链，前一条渲染完才轮到下一条。
+     *
+     * 背景：换一换时点击和观察器各触发一次刷新，两次都异步读库 + 动态 import Vue +
+     * 重建面板。旧实现直接 void 并发调用，慢的那次会拿到更早的库快照、却最后渲染，
+     * 把刚写入的新批次盖掉 —— 用户看到「新批次没置顶」。串行化后最后一次必然读到最新库。
+     */
+    async refreshHistoryPanel (this: HomeHistoryContext): Promise<void> {
+        const previous = this._panelRenderChain ?? Promise.resolve()
+        const next = previous.catch(() => {}).then(async () => {
+            if (this._disposed) return
+            await this.generatorIndexRecommendVideoHistoryContents()
+        })
+        this._panelRenderChain = next
+        await next
+        if (this._panelRenderChain === next) this._panelRenderChain = null
+    },
+    /**
+     * 渲染弹窗内容：宿主负责读库、排序与标题计数，列表区（分类栏 + 视频列表 +
      * 搜索过滤 + 分页懒加载 + 列表点击）交给 Vue 面板 HomeHistoryPanel.vue ——
      * 结构与 #id/.class 契约保持不变，故既有样式无需改动。
      */
@@ -252,16 +238,14 @@ export const homeHistoryFeatures = {
         const existingMount = document.getElementById('indexRecommendVideoHistoryPanelMount')
         if (!popoverEl || (!listAnchor && !existingMount)) return
         const indexRecommendVideoHistoriesRaw = await storageService.getAllRaw('index')
-        // 打开/重绘弹窗时顺手把库里同一视频的旧行删掉（复用刚读到的一份数据，不额外读库）
-        await pruneDuplicateHistoryRecords(indexRecommendVideoHistoriesRaw)
         const [titleEl, searchInput] = await elementSelectors.batch([
             'indexRecommendVideoHistoryPopoverTitle',
             'indexRecommendVideoHistorySearchInput'
         ])
-        // 排序 + 去重（同一视频只保留最新批次的一条，详见 sortAndDedupeHistoryRecords）
+        // 排序：按批次分组、批内保持记录时的页面顺序（详见 sortAndDedupeHistoryRecords）
         const records = sortAndDedupeHistoryRecords(indexRecommendVideoHistoriesRaw)
         const totalCount = records.length
-        // 更新标题中的数量（沿用原实现：写入标题内的 span；此处为去重后的数量）
+        // 更新标题中的数量
         const titleSpan = titleEl?.querySelector('span') as HTMLElement | null
         if (titleSpan) {
             titleSpan.innerText = `首页视频推荐历史记录(${totalCount})`
@@ -288,7 +272,11 @@ export const homeHistoryFeatures = {
         this._historySearchCleanup = () => {}
         this._historyListClickBound = true
         try {
-            this._historyPanel = await mountHomeHistoryPanel(mountEl, { records, searchInput: searchInput as HTMLElement | null })
+            this._historyPanel = await mountHomeHistoryPanel(mountEl, {
+                records,
+                searchInput: searchInput as HTMLElement | null,
+                totalCount
+            })
         } catch (error) {
             logger.error('首页推荐历史｜列表面板加载失败', error)
         }

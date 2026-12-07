@@ -27,7 +27,7 @@ const installUiGlobals = (): void => {
 }
 installUiGlobals()
 const {
-    captureRecommendCards, cardIdentitySet, isSameCardSet, nextBatchId, isHomeHistoryRecord, MAX_RECOMMEND_CARDS
+    captureRecommendCards, cardIdentitySet, isSameCardSet, cardOrderSignature, nextBatchId, isHomeHistoryRecord, MAX_RECOMMEND_CARDS
 } = await import('@/modules/home/history-capture')
 const { homeHistoryFeatures } = await import('@/modules/home/history')
 const { storageService } = await import('@/services/storage.service')
@@ -100,10 +100,18 @@ test('清空历史：只按记录值筛首页历史键，不误删 UP 黑名单�
         return keys.length
     }) as typeof storageService.batchRemove
     await homeHistoryFeatures.clearRecommendVideoHistory.call({
-        _pruneTimer: null,
-        _pendingSnapshots: []
+        _pendingSnapshots: [],
+        _panelRenderChain: null
     } as never)
     assert.deepEqual(removed, [`${VIDEO_A}::1`])
+})
+test('有序签名：仅顺序变化也算新批次（B站换一换常只重排同一批视频）', () => {
+    const first = [{ url: VIDEO_A, title: 'a', order: 0 }, { url: VIDEO_B, title: 'b', order: 1 }]
+    const reordered = [{ url: VIDEO_B, title: 'b', order: 0 }, { url: VIDEO_A, title: 'a', order: 1 }]
+    assert.notEqual(cardOrderSignature(first), cardOrderSignature(reordered))
+    // 集合比对看不出差别 —— 这正是旧实现漏记新顺序的原因
+    assert.ok(isSameCardSet(cardIdentitySet(first), cardIdentitySet(reordered)))
+    assert.equal(cardOrderSignature(first), cardOrderSignature([...first]))
 })
 test('isHomeHistoryRecord：兼容仅有 order 的旧记录，拒绝非历史值', () => {
     assert.ok(isHomeHistoryRecord({ key: 'k', value: { title: 'x', order: 0 } }))
@@ -124,8 +132,7 @@ test('竞态回归：DOM 在请求中途换成新批次，写入的仍是点击�
     biliApis.getVideoInformation = (async () => new Promise(resolve => resolvers.push(resolve))) as typeof biliApis.getVideoInformation
     const ctx = {
         _disposed: false,
-        _pendingSnapshots: [] as Array<Array<{ url: string, title: string, order: number }>>,
-        _pruneTimer: null,
+        _pendingSnapshots: [] as Array<{ cards: Array<{ url: string, title: string, order: number }>, batchId: number }>,
         setRecordRecommendVideoHistory: homeHistoryFeatures.setRecordRecommendVideoHistory
     }
     const snapshot = captureRecommendCards()
@@ -140,7 +147,6 @@ test('竞态回归：DOM 在请求中途换成新批次，写入的仍是点击�
     assert.equal(writes[0].value.title, '旧标题')
     assert.equal(writes[0].value.url, VIDEO_A)
     ctx._disposed = true
-    if (ctx._pruneTimer) clearTimeout(ctx._pruneTimer)
 })
 test('连续换卡：两次点击各自成批，不丢中间批次也不共用同一批次时间', async () => {
     const writes: Array<{ key: string, value: Record<string, unknown> }> = []
@@ -152,8 +158,7 @@ test('连续换卡：两次点击各自成批，不丢中间批次也不共用�
     biliApis.getVideoInformation = (async () => new Promise(resolve => resolvers.push(resolve))) as typeof biliApis.getVideoInformation
     const ctx = {
         _disposed: false,
-        _pendingSnapshots: [] as Array<Array<{ url: string, title: string, order: number }>>,
-        _pruneTimer: null,
+        _pendingSnapshots: [] as Array<{ cards: Array<{ url: string, title: string, order: number }>, batchId: number }>,
         setRecordRecommendVideoHistory: homeHistoryFeatures.setRecordRecommendVideoHistory
     }
     const first = ctx.setRecordRecommendVideoHistory([{ url: VIDEO_A, title: '第一批', order: 0 }])
@@ -167,8 +172,34 @@ test('连续换卡：两次点击各自成批，不丢中间批次也不共用�
     await Promise.all([first, second])
     assert.deepEqual(writes.map(w => w.value.title), ['第一批', '第二批'])
     assert.notEqual(writes[0].value.sessionTimestamp, writes[1].value.sessionTimestamp)
-    // 两批都能被展示侧正确保留（不同视频，不应互相去重）
+    // 批次 ID 必须在入队时就确定：第二批虽然后写，时间戳也必须更大，否则旧批次会置顶
+    assert.ok((writes[1].value.sessionTimestamp as number) > (writes[0].value.sessionTimestamp as number))
     assert.equal(sortAndDedupeHistoryRecords(writes).length, 2)
     ctx._disposed = true
-    if (ctx._pruneTimer) clearTimeout(ctx._pruneTimer)
+})
+test('面板刷新串行化：后一次刷新在前一次完成后才执行', async () => {
+    const events: string[] = []
+    let releaseFirst: (() => void) | null = null
+    let renderCount = 0
+    const ctx = {
+        _disposed: false,
+        generatorIndexRecommendVideoHistoryContents: async () => {
+            const n = ++renderCount
+            events.push(`start${n}`)
+            await new Promise<void>(resolve => { releaseFirst = resolve })
+            events.push(`end${n}`)
+        }
+    }
+    const first = homeHistoryFeatures.refreshHistoryPanel.call(ctx as never)
+    const second = homeHistoryFeatures.refreshHistoryPanel.call(ctx as never)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(events, ['start1'])
+    releaseFirst?.()
+    await first
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(events, ['start1', 'end1', 'start2'])
+    releaseFirst?.()
+    await second
+    assert.deepEqual(events, ['start1', 'end1', 'start2', 'end2'])
+    ctx._disposed = true
 })

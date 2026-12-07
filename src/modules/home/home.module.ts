@@ -7,7 +7,7 @@ import { EVENT_NAMES } from '@/shared/constants'
 import { homeStyles } from '@/shared/styles/home-page'
 import { homeHistoryFeatures } from './history'
 import { homePaidMarkFeatures } from './paid-mark'
-import { captureRecommendCards, cardIdentitySet, isSameCardSet } from './history-capture'
+import { captureRecommendCards, cardOrderSignature } from './history-capture'
 import type { RecommendCardSnapshot } from './history-capture'
 import { insertHomeSettingsButton, removeHomeSettingsButton } from './settings-button'
 import { retryQueue } from '@/utils/retry-queue'
@@ -28,8 +28,8 @@ interface HomeModuleContext {
     userConfigs: Record<string, unknown>
     _cleanup: Array<() => void>
     _disposed: boolean
-    _pendingSnapshots: RecommendCardSnapshot[][]
-    _pruneTimer?: ReturnType<typeof setTimeout> | null
+    _pendingSnapshots: Array<{ cards: RecommendCardSnapshot[], batchId: number }>
+    _panelRenderChain?: Promise<void> | null
     _rollWatcher?: HomeRollWatcher | null
     _historyListClickBound?: boolean
     _historySearchCleanup?: (() => void) | null
@@ -42,6 +42,7 @@ interface HomeModuleContext {
     setRecordRecommendVideoHistory: (snapshot?: RecommendCardSnapshot[]) => Promise<void>
     markRecommendVideoPaidStatus: () => Promise<void>
     generatorIndexRecommendVideoHistoryContents: () => Promise<void>
+    refreshHistoryPanel: () => Promise<void>
     insertIndexRecommendVideoHistoryPopover: () => Promise<void>
     initSettingsEntry: () => Promise<void>
 }
@@ -63,10 +64,7 @@ export default {
         this._disposed = true
         this.cancelRecommendChangeWatcher()
         this._pendingSnapshots = []
-        if (this._pruneTimer) {
-            clearTimeout(this._pruneTimer)
-            this._pruneTimer = null
-        }
+        this._panelRenderChain = null
         this._cleanup?.forEach(cleanup => cleanup())
         this._cleanup = []
         // 设置弹窗宿主：释放 Vue 实例与 resize/nav 监听（2026-10-23 审查发现）
@@ -131,8 +129,8 @@ export default {
     },
     /** 换一换：先记旧批次，再等新卡片落定后记新批次 */
     async onRecommendRollClick (this: HomeModuleContext): Promise<void> {
-        // 面板刷新放在最前，不被两步网络请求挡住（点开历史立刻能看到点击时刻的库）
-        void this.generatorIndexRecommendVideoHistoryContents().catch(error => logger.warn('首页推荐历史｜面板刷新失败', error))
+        // 面板刷新放在最前，不被两步网络请求挡住；走串行入口，避免旧渲染盖掉新渲染
+        void this.refreshHistoryPanel().catch(error => logger.warn('首页推荐历史｜面板刷新失败', error))
         const before = captureRecommendCards()
         this.armRecommendChangeWatcher(before)
         await this.setRecordRecommendVideoHistory(before)
@@ -147,7 +145,8 @@ export default {
         if (this._disposed || typeof MutationObserver === 'undefined') return
         const container = elementSelectors.get('indexRecommendContainer')
         if (!container) return
-        const beforeIds = cardIdentitySet(before)
+        // 有序签名：集合相同但顺序变了也算新批次（B 站换一换常只重排旧视频）
+        const beforeSignature = cardOrderSignature(before)
         const watcher: HomeRollWatcher = { observer: null, settleTimer: null, deadlineTimer: null, cleanup: () => {} }
         let done = false
         watcher.cleanup = () => {
@@ -162,11 +161,11 @@ export default {
             watcher.cleanup()
             if (!shouldCheck || this._disposed) return
             const after = captureRecommendCards()
-            if (!after.length || isSameCardSet(beforeIds, cardIdentitySet(after))) return
+            if (!after.length || cardOrderSignature(after) === beforeSignature) return
             void (async () => {
                 await this.setRecordRecommendVideoHistory(after)
-                // 新批次入库后立刻刷新面板，付费标记走网络，不能排在面板前面
-                void this.generatorIndexRecommendVideoHistoryContents().catch(error => logger.warn('首页推荐历史｜面板刷新失败', error))
+                // 新批次入库后立刻刷新面板；串行入口保证这次排在点击时那次之后，读到最新库
+                void this.refreshHistoryPanel().catch(error => logger.warn('首页推荐历史｜面板刷新失败', error))
                 await this.markRecommendVideoPaidStatus()
             })()
         }

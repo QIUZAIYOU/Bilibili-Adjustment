@@ -17,6 +17,7 @@ const isComponent = (value: unknown): boolean => {
  * @param {object} options
  * @param {Array} options.records 已排序的记录数组
  * @param {HTMLElement|null} [options.searchInput] 宿主模板内的搜索输入框
+ * @param {number} [options.totalCount] 记录总数（用于数量过多提醒）
  * @returns {Promise<{unmount: Function}>}
  */
 /** 挂载选项 */
@@ -25,13 +26,15 @@ export interface MountHomeHistoryOptions {
     records?: unknown[]
     /** 宿主模板内的搜索输入框 */
     searchInput?: HTMLElement | null
+    /** 记录总数（用于数量过多提醒） */
+    totalCount?: number
 }
 /** 挂载结果（弹窗关闭即调用 unmount） */
 export interface PanelHandle {
     unmount: () => void
 }
 export const mountHomeHistoryPanel = async (mountEl: HTMLElement, options: MountHomeHistoryOptions = {}): Promise<PanelHandle> => {
-    const { records = [], searchInput = null } = options
+    const { records = [], searchInput = null, totalCount = records.length } = options
     const panelModule = await import('./lazy-panel')
     const { HomeHistoryPanelComponent, createApp } = panelModule || {}
     if (!isComponent(HomeHistoryPanelComponent)) {
@@ -45,7 +48,8 @@ export const mountHomeHistoryPanel = async (mountEl: HTMLElement, options: Mount
     // records 为一次性快照（弹窗「关闭即销毁、重开重建」），无需响应式代理
     const app = createApp(HomeHistoryPanelComponent, {
         records: Array.isArray(records) ? records : [],
-        searchInput: searchInput || null
+        searchInput: searchInput || null,
+        totalCount
     })
     app.mount(mountEl)
     let unmounted = false

@@ -12,6 +12,9 @@
         </ul>
         <!-- 列表：li[data-url] + li > span > img + .video-info > a/.video-author（旧样式依赖这些结构选择器） -->
         <ul id="indexRecommendVideoHistoryList" ref="listEl" @click="onListClick">
+            <li v-if="showSizeHint" id="indexHistorySizeHint" class="size-hint">
+                已记录 {{ totalCount }} 条，数量较多可在标题栏点「清空」整理
+            </li>
             <li v-for="video in visibleList" :key="video._key" :data-url="video.safeUrl">
                 <span><img :src="video.safePic" loading="lazy" :alt="video.title"></span>
                 <div class="video-info">
@@ -73,10 +76,16 @@ const props = withDefaults(defineProps<{
     records?: HistoryVideoRecord[]
     /** 宿主弹窗模板内的搜索输入框（用于绑定 300ms 防抖的 input 监听） */
     searchInput?: HTMLElement | null
+    /** 记录总数（用于数量过多提醒） */
+    totalCount?: number
 }>(), {
     records: () => [],
-    searchInput: null
+    searchInput: null,
+    totalCount: 0
 })
+/** 达到阈值提示清理；200 条约等于 18 次换一换 */
+const SIZE_HINT_THRESHOLD = 200
+const showSizeHint = computed(() => props.totalCount >= SIZE_HINT_THRESHOLD)
 const selectedTag = ref('')
 // 换一换会卸载重建面板；搜索框还在页面上，重置组件时沿用它的当前值，避免过滤条件凭空消失
 const keyword = ref((props.searchInput as HTMLInputElement | null)?.value || '')

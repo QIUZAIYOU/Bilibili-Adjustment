@@ -44,24 +44,52 @@ const normalizeHistoryRecords = (rawList: unknown): Array<Record<string, unknown
         .sort((a, b) => ((b._sessionTimestamp as number) - (a._sessionTimestamp as number)) || ((a._order as number) - (b._order as number)))
 }
 /**
- * 排序并去重首页推荐历史记录：
- * 同一视频在多次「换一换」后会落到多个批次（存储 key 带 sessionTimestamp），只保留最新一条，
- * 否则列表会重复展示同一视频。
+ * 排序首页推荐历史记录：**按批次分组，批内严格保持记录时的页面顺序**。
  *
- * 去重按**视频身份**（historyIdentity）而不是 url 字符串：同一视频在不同批次拿到的链接可能
- * 带不同 tracking 参数（`?spm_id_from=` / `?vd_source=`）、带不带尾斜杠、`?p=` 分 P 不同，
- * 甚至一次是 bvid 链接、一次是 av 链接 —— 按 url 比会全部漏掉，于是列表里出现同名重复项。
+ * 为什么不再跨批去重：旧实现按视频身份全局去重、只留最新那条，可 B 站换一换只换掉一部分
+ * 卡片，重叠视频会被「吸」到新批次那一段、旧批次只剩独有视频散落到列表下方。用户按页面顺序
+ * 找刚看过的视频时，同一批的视频被拆得到处都是，误以为没被记录。
+ *
+ * 现在的规则：
+ * 1. 批次之间按 sessionTimestamp 倒序（最新一批在最前）；
+ * 2. 同一批次内按 order 升序（就是当时页面上的排列顺序），整批连续不被打断；
+ * 3. 只过滤「整批与上一批完全相同」的重复写入（点击瞬间+观察器可能记到同一批两次），
+ *    但**不跨批删除单个视频**，保证每批都是记录那一刻的完整快照。
+ *
  * @param {Array<{key: string, value: object}>} rawList storageService.getAllRaw('index') 的结果
- * @returns {Array<object>} 去重并排序后的记录（每项带 _key/_order/_sessionTimestamp）
+ * @returns {Array<object>} 分组排序后的记录（每项带 _key/_order/_sessionTimestamp）
  */
 export const sortAndDedupeHistoryRecords = (rawList: unknown): Array<Record<string, unknown>> => {
-    const seenVideos = new Set<string>()
-    return normalizeHistoryRecords(rawList).filter(item => {
-        const identity = historyIdentity(item)
-        if (seenVideos.has(identity)) return false
-        seenVideos.add(identity)
-        return true
-    })
+    const normalized = normalizeHistoryRecords(rawList)
+    const batches = new Map<number, Array<Record<string, unknown>>>()
+    for (const item of normalized) {
+        const ts = item._sessionTimestamp as number
+        const batch = batches.get(ts)
+        if (batch) batch.push(item)
+        else batches.set(ts, [item])
+    }
+    const result: Array<Record<string, unknown>> = []
+    let previousSignature = ''
+    for (const ts of [...batches.keys()].sort((a, b) => b - a)) {
+        // 批内按页面顺序，且同批同视频只留一条（同一次采集的重复 key）
+        const seenInBatch = new Set<string>()
+        const batch = batches.get(ts)!
+            .slice()
+            .sort((a, b) => (a._order as number) - (b._order as number))
+            .filter(item => {
+                const identity = historyIdentity(item)
+                if (seenInBatch.has(identity)) return false
+                seenInBatch.add(identity)
+                return true
+            })
+        // 重复写入的判据是「存储 key 集合相同」，不是视频身份相同：
+        // 换一换只重排时相邻两批可能含同样的视频，但 key 带各自批次的 sessionTimestamp，不会相同。
+        const signature = batch.map(item => String(item._key)).sort().join('|')
+        if (signature === previousSignature) continue
+        previousSignature = signature
+        result.push(...batch)
+    }
+    return result
 }
 /** 待清理的重复记录（同一视频只保留最新一条，其余为待删项） */
 export interface DuplicateHistoryRecord {

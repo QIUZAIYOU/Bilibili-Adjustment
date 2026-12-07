@@ -186,6 +186,18 @@ export const homePageStyles = {
             color: var(--adj-text-disabled);
             font-size: var(--adj-font-base);
         }
+        /* 数量过多提醒：不跟随 hover 高亮，避免被误认为可点击的视频项 */
+        #indexRecommendVideoHistoryList li.size-hint {
+            cursor: default;
+            padding: 10px 12px;
+            color: var(--adj-text-disabled);
+            font-size: var(--adj-font-sm);
+            text-align: center;
+            border-bottom: 1px solid var(--adj-border-strong);
+        }
+        #indexRecommendVideoHistoryList li.size-hint:hover {
+            background: transparent;
+        }
         #indexRecommendVideoHistoryList .loading-state {
             display: flex;
             flex-direction: column;
