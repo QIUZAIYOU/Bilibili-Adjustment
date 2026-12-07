@@ -32,6 +32,9 @@
         "check:www": "node scripts/check-www-version.mjs",
         "check:dialog-units": "node scripts/check-dialog-units.mjs",
         "check:updates": "node scripts/check-updates.mjs",
+        "check:agent": "node scripts/check-agent-rules.mjs",
+        "audit:context": "node scripts/audit-agent-context.mjs",
+        "check:context": "node scripts/audit-agent-context.mjs --budget 500",
         "sync:updates": "node scripts/sync-updates.mjs",
         "check:landing": "node test/e2e/audit-contrast.mjs www/index.html"
     },

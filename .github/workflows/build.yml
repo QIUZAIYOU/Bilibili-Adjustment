@@ -34,6 +34,10 @@ jobs:
       - run: npm run check:colors
       - run: npm run check:dialog-units
       - run: npm run check:updates
+      # 原写进 AGENTS.md 的规则：版本/更新说明/README/字面 z-index/GM 直调/Vue 桥/mangle
+      - run: npm run check:agent
+      # 注入区上下文预算：防止 AGENTS.md 又涨回万字
+      - run: npm run check:context
       - run: npm run build
       # 体积门禁：相对 scripts/build-baseline.json 增长超 +4KB gzip 或 +5% 即失败
       - run: npm run stats

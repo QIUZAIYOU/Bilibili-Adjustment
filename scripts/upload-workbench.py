@@ -36,7 +36,9 @@ from upload import (  # noqa: E402
     HOT_CONFIG_REPO_FILES,
     WWW_FILES,
     build_version_json,
+    check_agent_rules,
     check_build_stats,
+    check_dialog_units,
     check_dist_matches_package,
     check_gitee_mirror,
     check_hot_config,
@@ -138,8 +140,12 @@ def main():
         sys.exit('发现硬编码的可热更内容，已中止（未上传任何文件）')
     if not check_www_version(root):
         sys.exit('www 落地页未与当前版本同步，已中止（未上传任何文件）')
+    if not check_agent_rules(root):
+        sys.exit('工程规则校验失败，已中止（未上传任何文件）')
     if not check_theme_colors(root):
         sys.exit('存在字面色值，已中止（未上传任何文件）')
+    if not check_dialog_units(root):
+        sys.exit('弹窗视口单位未按 UI 缩放换算，已中止（未上传任何文件）')
     prompt_only = os.environ.get('HOT_ONLY', os.environ.get('PROMPT_ONLY')) == '1'
     if not check_dist_matches_package(root, require_fresh=not prompt_only):
         sys.exit('构建产物与当前版本不同步，已中止（未上传任何文件）')

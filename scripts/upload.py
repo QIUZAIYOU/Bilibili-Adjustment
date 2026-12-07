@@ -326,6 +326,20 @@ def check_hot_content(root):
     return result.returncode == 0
 
 
+def check_agent_rules(root):
+    """上传前跑智能体规则门禁：版本/更新说明/README 同步、字面 z-index、GM 直调、Vue 桥、mangle
+
+    这些规则原写在 AGENTS.md 里靠人记，现在由 scripts/lib/agent-rules.mjs 执行。
+    """
+    print('--- 校验工程规则（check:agent）---')
+    result = subprocess.run(
+        ['node', os.path.join('scripts', 'check-agent-rules.mjs')],
+        cwd=root, capture_output=True, text=True, timeout=60,
+        encoding='utf-8', errors='replace')
+    print((result.stdout or '').strip() or (result.stderr or '').strip())
+    return result.returncode == 0
+
+
 def check_www_version(root):
     """上传前拦住「落地页忘了跟版本号同步」：上传是"文件没变就跳过"，漏更新会静默通过"""
     print('--- 校验 www 落地页版本号与当前版本一致 ---')
@@ -455,6 +469,10 @@ def main():
     # （落地页是手工维护的，历史上多次发版忘了同步；而上传是"文件没变就跳过"，漏了不会报错）
     if not check_www_version(root):
         sys.exit('www 落地页未与当前版本同步，已中止（未上传任何文件）')
+
+    # ========== 工程规则门禁：原 AGENTS.md 里靠人记的硬规则，现在脚本判定 ==========
+    if not check_agent_rules(root):
+        sys.exit('工程规则校验失败，已中止（未上传任何文件）')
 
     # ========== 主题色值门禁：样式里出现字面色值即失败（项目红线） ==========
     if not check_theme_colors(root):

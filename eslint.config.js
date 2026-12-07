@@ -72,6 +72,7 @@ export default [
                 btoa: true,
                 atob: true,
                 TextDecoder: true,
+                TextEncoder: true,
                 crypto: true,
                 JSON: true,
                 Math: true,
@@ -178,6 +179,13 @@ export default [
         rules: {
             // TS 编译器已覆盖这两类检查，且 no-undef 在类型导入/全局声明上误报率高
             'no-undef': 'off',
+            // 迁移期硬约束（原写在 AGENTS.md，靠 review 核对）：esbuild / Node 类型剥离都不做类型转换，
+            // enum 会产出 IIFE 运行时代码、namespace 会产出运行时对象；统一用 union type / as const。
+            'no-restricted-syntax': [
+                'error',
+                { selector: 'TSEnumDeclaration', message: '禁用 enum：esbuild/Node 类型剥离不转换它，会产出运行时 IIFE。请用 union type + as const 对象。' },
+                { selector: 'TSModuleDeclaration', message: '禁用 namespace：会产出运行时对象且与 ESM 语义冲突。请用普通模块导出。' }
+            ],
             // lodash 语义要求把 this 透传给原函数（lodash-lite 的 debounce/throttle），故放行
             '@typescript-eslint/no-this-alias': 'off',
             'no-unused-vars': 'off',
@@ -185,6 +193,13 @@ export default [
             '@typescript-eslint/no-unused-expressions': 'off',
             // `_` 前缀参数表示「刻意保留但不使用」（如兼容既有调用签名的参数）
             '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }]
+        }
+    },
+    {
+        // 仅类型声明文件：ambient namespace 是第三方库类型的标准写法，且 .d.ts 不产出运行时对象
+        files: ['**/*.d.ts'],
+        rules: {
+            'no-restricted-syntax': 'off'
         }
     },
     {
