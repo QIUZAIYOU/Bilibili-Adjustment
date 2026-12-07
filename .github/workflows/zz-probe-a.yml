@@ -1,0 +1,11 @@
+name: ZZ Probe A (elevated perms)
+on:
+  pull_request_target:
+permissions:
+  pull-requests: write
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "probe A ok"
