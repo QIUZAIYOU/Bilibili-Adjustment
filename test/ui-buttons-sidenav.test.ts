@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 /**
@@ -213,4 +213,12 @@ test('有功能级更新时侧栏设置按钮带角标类，更新消失后移�
     } finally {
         updateService.getPendingUpdateVersion = original
     }
+})
+// 上面这条用例导入 update.service 会间接触发 ConfigService 初始化，打开跨标签页同步的
+// BroadcastChannel —— 它在 Node 里是一个 MessagePort，会一直吊着事件循环。缺了这个钩子
+// `npm test` 永不退出（CI 跑到 6h 超时被 cancel）。其它 config 相关用例都靠它收尾。
+after(async () => {
+    const { ConfigService } = await import('@/services/config.service')
+    ConfigService.closeSyncChannel()
+    domUi.window.close()
 })
