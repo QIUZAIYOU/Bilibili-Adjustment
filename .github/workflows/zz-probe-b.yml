@@ -1,8 +1,0 @@
-name: ZZ Probe B (no perms block)
-on:
-  pull_request_target:
-jobs:
-  probe:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "probe B ok"
