@@ -437,11 +437,13 @@ const toggleExistingEdit = (i: number) => {
     editExisting(i)
 }
 const cancelExistingEdit = () => {
+    // editingExistingIndex 是 ref，改动本身会触发重渲染；bump 只为让依赖 tick 的 computed 一并刷新
     editingExistingIndex.value = -1
     startTime.value = ''
     endTime.value = ''
     duration.value = ''
     summaryText.value = ''
+    bump()
 }
 const saveExistingEdit = () => {
     const i = editingExistingIndex.value
@@ -516,9 +518,24 @@ const removePending = (index: number) => {
     pendingSegments.splice(index, 1)
     bump()
 }
-const removeSegment = (index: number) => {
+/**
+ * 删除已有片段：必须落库。
+ * 旧实现只做 currentSegments.splice(index, 1) + bump()，界面立刻少一行、看着像删掉了，
+ * 但从未调用 commit，缓存里原样保留 —— 重开弹窗、换集或刷新后片段又回来，
+ * 表现为「点了删除没反应」。这里先本地移除再走 commit 写入本地 + 远程。
+ */
+const removeSegment = async (index: number) => {
+    if (index < 0 || index >= currentSegments.length) return
+    if (!segmentEditable.value) {
+        showMessage('已锁定，无法删除', 'warn')
+        return
+    }
     currentSegments.splice(index, 1)
+    // 编辑索引可能指向被删行之后，删除后整体前移；指向被删行本身则关闭编辑卡
+    if (editingExistingIndex.value === index) editingExistingIndex.value = -1
+    else if (editingExistingIndex.value > index) editingExistingIndex.value--
     bump()
+    await commit([...currentSegments], '缓存已更新（删除片段）', true)
 }
 
 const toggleLock = async () => {

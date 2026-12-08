@@ -145,11 +145,16 @@ export const commitCache = async (env: SkipManagerEnv, bvid: string, previousCac
         verified_by: uid ? [uid] : [],
         version: (previousCached?.version || 0) + 1,
         last_updated: Date.now(),
-        locked: previousCached ? Boolean(previousCached.locked) : false
+        // 按服务端的 0/1 数值发出：PHP 用 (int) 强转，布尔值虽然也能转对，
+        // 但本地条目会被写回布尔，后续 canUpdateCache 判断 / 再次提交时类型漂移
+        locked: previousCached && previousCached.locked ? 1 : 0
     }
     if (previousCached?.verified_by) {
         entry.verified_by = [...new Set([...previousCached.verified_by, uid].filter(Boolean))]
     }
+    // 保留负缓存的短 TTL：编辑片段是「改内容」，不该顺带把 AI 的「确认无广告」结论续成永不过期。
+    // 有片段时它是正缓存，本来就不该带过期时间，此时主动清掉。
+    if (previousCached?.expires_at && merged.length === 0) entry.expires_at = previousCached.expires_at
     await env.storage.adCacheSet(bvid, entry)
     env.log?.info('跳过片段管理丨已更新本地缓存')
     try {

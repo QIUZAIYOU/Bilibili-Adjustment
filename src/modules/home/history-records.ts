@@ -91,44 +91,42 @@ export const sortAndDedupeHistoryRecords = (rawList: unknown): Array<Record<stri
     }
     return result
 }
-/** 待清理的重复记录（同一视频只保留最新一条，其余为待删项） */
-export interface DuplicateHistoryRecord {
-    /** IndexedDB 主键（删除用） */
-    key: string
-    /** 视频身份（historyIdentity 的结果） */
-    identity: string
-    title: string
-    url: string
-    /** 保留项的键与批次时间（用于日志里说明「为什么这两条算同一个视频」） */
-    keptKey: string
-    keptSessionTimestamp: number
+/** 历史库最多保留的批次数：40 批 × 11 张 ≈ 440 条，够翻好几天的记录 */
+export const MAX_HISTORY_BATCHES = 40
+/** 旧批次裁剪结果：保留哪些、删哪些（纯函数，不碰 IndexedDB） */
+export interface OldBatchTrim {
+    /** 待删除记录的存储 key */
+    removeKeys: string[]
+    /** 留下的批次数 */
+    keptBatches: number
 }
 /**
- * 找出库中「同一视频的旧记录」，交给调用方删除（纯函数，不碰 IndexedDB）
- * 保留规则与 sortAndDedupeHistoryRecords 完全一致：批次时间最新、同批次内页面顺序靠前的那条。
+ * 按「保留最近 N 个批次」裁剪历史库（纯函数）。
+ *
+ * 为什么不按视频去重：换一换只替换一部分卡片，按身份跨批删除会把批内顺序拆散
+ * （见 sortAndDedupeHistoryRecords 的说明）。但完全不裁的话库只增不减 ——
+ * 每批最多 11 条，用户连续换一换很快就会堆出上千行。
+ * 折中口径：整批整批地裁，最老的批次先删，批内一条不动，展示顺序因此始终是完整的批。
+ *
  * @param {Array<{key: string, value: object}>} rawList storageService.getAllRaw('index') 的结果
- * @returns {Array<DuplicateHistoryRecord>} 待删除记录（无 key 的记录无法删除，会被忽略）
+ * @param {number} maxBatches 最多保留多少个批次
+ * @returns {OldBatchTrim} 待删除的 key 与剩余批次数
  */
-export const findDuplicateHistoryRecords = (rawList: unknown): DuplicateHistoryRecord[] => {
-    const kept = new Map<string, Record<string, unknown>>()
-    const duplicates: DuplicateHistoryRecord[] = []
+export const trimOldHistoryBatches = (rawList: unknown, maxBatches = MAX_HISTORY_BATCHES): OldBatchTrim => {
+    const batches = new Map<number, string[]>()
     for (const item of normalizeHistoryRecords(rawList)) {
-        const identity = historyIdentity(item)
-        const first = kept.get(identity)
-        if (!first) {
-            kept.set(identity, item)
-            continue
-        }
+        const ts = item._sessionTimestamp as number
         const key = item._key === undefined || item._key === null ? '' : String(item._key)
         if (!key) continue
-        duplicates.push({
-            key,
-            identity,
-            title: typeof item.title === 'string' ? item.title : '',
-            url: typeof item.url === 'string' ? item.url : '',
-            keptKey: first._key === undefined || first._key === null ? '' : String(first._key),
-            keptSessionTimestamp: (first._sessionTimestamp as number | undefined) ?? 0
-        })
+        const batch = batches.get(ts)
+        if (batch) batch.push(key)
+        else batches.set(ts, [key])
     }
-    return duplicates
+    const timestamps = [...batches.keys()].sort((a, b) => b - a)
+    const removeKeys: string[] = []
+    for (const ts of timestamps.slice(maxBatches)) {
+        const keys = batches.get(ts)
+        if (keys) removeKeys.push(...keys)
+    }
+    return { removeKeys, keptBatches: Math.min(timestamps.length, maxBatches) }
 }

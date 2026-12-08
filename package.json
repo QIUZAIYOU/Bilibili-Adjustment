@@ -1,79 +1,79 @@
 {
-    "name": "bilibili-adjustment",
-    "description": "哔哩哔哩（bilibili.com）调整",
-    "author": "QIAN",
-    "version": "3.48.3",
-    "updates": "3.48.3：修复首页换一换后新视频偶发未进历史、记录顺序与页面不一致，按批次整组展示并提示清理过多记录;3.48.2：修复视频加载或续播落在广告段内不跳转，广告识别失败不再误判并自动重试;3.48.1：优化更新提醒，可在角标与弹窗之间切换，角标感叹号改为镂空;3.48.0：新增 B 站账号状态自动识别与大会员到期展示;新增加密账号同步，换设备可同步设置与黑名单，支持自定义配对码;",
-    "license": "MIT AND LicenseRef-Bilibili-Adjustment-Additional-Terms",
-    "engines": {
-        "node": ">=24.22.1"
+  "name": "bilibili-adjustment",
+  "description": "哔哩哔哩（bilibili.com）调整",
+  "author": "QIAN",
+  "version": "3.48.4",
+  "updates": "3.48.4：修复片段编辑弹窗中删除片段不生效，账号同步不再重复触发冲突，广告识别缓存保留过期时间，首页历史裁剪改为攒批执行;3.48.3：修复首页换一换后新视频偶发未进历史、记录顺序与页面不一致，按批次整组展示并提示清理过多记录;3.48.2：修复视频加载或续播落在广告段内不跳转，广告识别失败不再误判并自动重试;3.48.1：优化更新提醒，可在角标与弹窗之间切换，角标感叹号改为镂空;3.48.0：新增 B 站账号状态自动识别与大会员到期展示;",
+  "license": "MIT AND LicenseRef-Bilibili-Adjustment-Additional-Terms",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "type": "module",
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit",
+    "dev": "vite",
+    "build": "vite build && node scripts/build-hot-config.mjs && node scripts/sync-scriptcat.mjs",
+    "sync:scriptcat": "node scripts/sync-scriptcat.mjs",
+    "sync:scriptcat:strict": "node scripts/sync-scriptcat.mjs --strict",
+    "build:hot-config": "node scripts/build-hot-config.mjs",
+    "preview": "vite preview",
+    "stats": "node scripts/build-stats.mjs",
+    "lint:fix": "eslint . --ext .js,.ts --fix",
+    "lint": "eslint src --max-warnings=0",
+    "lint:all": "eslint src scripts --ext .js,.mjs,.ts --max-warnings=0",
+    "lint:tests": "eslint test --ext .js,.mjs,.ts",
+    "check:colors": "node scripts/run-color-check.mjs",
+    "test": "node --import ./test/alias-loader.js --test \"test/*.test.js\" \"test/*.test.ts\"",
+    "test:e2e": "node --test test/e2e/userscript.test.mjs",
+    "verify:real": "node test/e2e/verify-real-browser.mjs",
+    "verify:cross-origin": "node test/e2e/verify-gm-cross-origin.mjs",
+    "check:hot-config": "node --import ./test/alias-loader.js scripts/check-hot-config.mjs",
+    "check:hot-content": "node scripts/check-hot-content.mjs",
+    "check:www": "node scripts/check-www-version.mjs",
+    "check:dialog-units": "node scripts/check-dialog-units.mjs",
+    "check:updates": "node scripts/check-updates.mjs",
+    "check:agent": "node scripts/check-agent-rules.mjs",
+    "audit:context": "node scripts/audit-agent-context.mjs",
+    "check:context": "node scripts/audit-agent-context.mjs --budget 500",
+    "sync:updates": "node scripts/sync-updates.mjs",
+    "check:landing": "node test/e2e/audit-contrast.mjs www/index.html"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.65.2",
+    "@stylistic/eslint-plugin": "^5.10.0",
+    "@stylistic/eslint-plugin-js": "^4.4.1",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "axe-core": "^4.14.1",
+    "eslint": "^9.32.0",
+    "jsdom": "^30.1.3",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0",
+    "puppeteer": "^25.19.0",
+    "systemjs": "^6.15.1",
+    "terser": "^5.51.4",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^6.4.6",
+    "vite-plugin-bundle-obfuscator": "^1.14.0",
+    "vite-plugin-monkey": "^5.0.8",
+    "vue-tsc": "^3.3.14"
+  },
+  "dependencies": {
+    "vue": "^3.5.47"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "@vercel/blob": "2.4.0",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.10"
     },
-    "type": "module",
-    "scripts": {
-        "typecheck": "vue-tsc --noEmit",
-        "dev": "vite",
-        "build": "vite build && node scripts/build-hot-config.mjs && node scripts/sync-scriptcat.mjs",
-        "sync:scriptcat": "node scripts/sync-scriptcat.mjs",
-        "sync:scriptcat:strict": "node scripts/sync-scriptcat.mjs --strict",
-        "build:hot-config": "node scripts/build-hot-config.mjs",
-        "preview": "vite preview",
-        "stats": "node scripts/build-stats.mjs",
-        "lint:fix": "eslint . --ext .js,.ts --fix",
-        "lint": "eslint src --max-warnings=0",
-        "lint:all": "eslint src scripts --ext .js,.mjs,.ts --max-warnings=0",
-        "lint:tests": "eslint test --ext .js,.mjs,.ts",
-        "check:colors": "node scripts/run-color-check.mjs",
-        "test": "node --import ./test/alias-loader.js --test \"test/*.test.js\" \"test/*.test.ts\"",
-        "test:e2e": "node --test test/e2e/userscript.test.mjs",
-        "verify:real": "node test/e2e/verify-real-browser.mjs",
-        "verify:cross-origin": "node test/e2e/verify-gm-cross-origin.mjs",
-        "check:hot-config": "node --import ./test/alias-loader.js scripts/check-hot-config.mjs",
-        "check:hot-content": "node scripts/check-hot-content.mjs",
-        "check:www": "node scripts/check-www-version.mjs",
-        "check:dialog-units": "node scripts/check-dialog-units.mjs",
-        "check:updates": "node scripts/check-updates.mjs",
-        "check:agent": "node scripts/check-agent-rules.mjs",
-        "audit:context": "node scripts/audit-agent-context.mjs",
-        "check:context": "node scripts/audit-agent-context.mjs --budget 500",
-        "sync:updates": "node scripts/sync-updates.mjs",
-        "check:landing": "node test/e2e/audit-contrast.mjs www/index.html"
-    },
-    "devDependencies": {
-        "@eslint/js": "^9.39.5",
-        "@playwright/test": "^1.65.2",
-        "@stylistic/eslint-plugin": "^5.10.0",
-        "@stylistic/eslint-plugin-js": "^4.4.1",
-        "@vitejs/plugin-vue": "^6.1.1",
-        "axe-core": "^4.14.1",
-        "eslint": "^9.32.0",
-        "jsdom": "^30.1.3",
-        "pixelmatch": "^8.0.0",
-        "pngjs": "^7.0.0",
-        "puppeteer": "^25.19.0",
-        "systemjs": "^6.15.1",
-        "terser": "^5.51.4",
-        "typescript": "^6.0.3",
-        "typescript-eslint": "^8.74.0",
-        "vite": "^6.4.6",
-        "vite-plugin-bundle-obfuscator": "^1.14.0",
-        "vite-plugin-monkey": "^5.0.8",
-        "vue-tsc": "^3.3.14"
-    },
-    "dependencies": {
-        "vue": "^3.5.47"
-    },
-    "overrides": {
-        "cross-spawn": "7.1.2",
-        "@vercel/blob": "2.4.0",
-        "@typescript-eslint/typescript-estree": {
-            "minimatch": "^11.0.10"
-        },
-        "javascript-obfuscator": {
-            "minimatch": "^11.0.10"
-        }
-    },
-    "allowScripts": {
-        "puppeteer": true,
-        "esbuild": true
+    "javascript-obfuscator": {
+      "minimatch": "^11.0.10"
     }
+  },
+  "allowScripts": {
+    "puppeteer": true,
+    "esbuild": true
+  }
 }

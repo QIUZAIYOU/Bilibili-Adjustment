@@ -276,6 +276,25 @@ export const findSkipTargetInSortedSegments = (
     }
     return null
 }
+/**
+ * 拿到片段后是否还要跑 AI 识别补全。
+ *
+ * 旧实现用「本次会话是否已应用过缓存」(_skipCacheApplied) 当门控并直接 return，
+ * 而 loadCachedSkipSegments 在 AI 识别之前就会置位它，于是识别流程整个被跳过。
+ * 是否补全只该取决于「本地缓存里有没有片段」。
+ * @param {unknown[]} cachedSegments 本地缓存里已有的片段
+ */
+export const shouldRunAiIdentify = (cachedSegments: unknown[] | null | undefined): boolean =>
+    !Array.isArray(cachedSegments) || cachedSegments.length === 0
+/**
+ * 自动跳过监听是否该解绑（纯函数，便于单测）。
+ *
+ * 只认「播放真正结束」：旧实现用 currentTime > lastEnd 判断，进度一旦越过最后一个片段终点
+ * 就摘掉全部监听，用户再拖回广告段或换到下一集前的那段时间里都不再判定。
+ * @param {{ended?: boolean}} video 播放器状态
+ */
+export const shouldDetachSkipListeners = (video: { ended?: boolean } | null | undefined): boolean =>
+    Boolean(video && video.ended)
 export const findSkipTargetAtLoaded = (
     segments: SkipSegment[],
     currentTime: number,

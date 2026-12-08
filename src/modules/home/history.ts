@@ -8,7 +8,9 @@ import { getTemplates } from '@/shared/templates'
 import { createElementAndInsert, addEventListenerToElement, enablePopoverLightDismiss } from '@/utils/common'
 import { chunk } from '@/utils/lodash-lite'
 import { mountHomeHistoryPanel } from '@/ui/home'
-import { sortAndDedupeHistoryRecords } from './history-records'
+import { sortAndDedupeHistoryRecords, trimOldHistoryBatches } from './history-records'
+/** 每写入这么多批才做一次全表裁剪：裁剪要读全库，不能挂在每次写入上 */
+const TRIM_EVERY_N_WRITES = 8
 import { captureRecommendCards, nextBatchId, isHomeHistoryRecord } from './history-capture'
 import type { RecommendCardSnapshot } from './history-capture'
 const logger = new LoggerService('HomeModule')
@@ -33,6 +35,10 @@ interface HomeHistoryContext {
     _pendingSnapshots: Array<{ cards: RecommendCardSnapshot[], batchId: number }>
     /** 面板刷新串行链：并发渲染会让旧数据覆盖新数据，所有刷新必须排队 */
     _panelRenderChain?: Promise<void> | null
+    /** 串行链跑到一半时又有新刷新请求：当前这条渲染完再补跑一次（合并末次） */
+    _panelRefreshQueued?: boolean
+    /** 距上次裁剪后写入了多少批（攒够 TRIM_EVERY_N_WRITES 才做一次全表裁剪） */
+    _writesSinceTrim?: number
     _historyPanel?: { unmount: () => void } | null
     _historySearchCleanup?: (() => void) | null
     _historyListClickBound?: boolean
@@ -96,6 +102,21 @@ const writeBatch = async (ctx: HomeHistoryContext, cards: RecommendCardSnapshot[
     if (ctx._disposed || !entries.length) return
     // 单事务写入，替代逐条 set（换一换一次最多 11 条，逐条写会放大事务往返）
     await storageService.batchSet('index', entries)
+    // 裁剪不必每次写入都跑：它要全表读一遍算批次数，而写入间隔只有几秒（用户连点换一换），
+    // 每次跑等于把一次全表扫描塞进高频路径。攒够次数再裁，超额最多多留几批，不影响功能。
+    ctx._writesSinceTrim = (ctx._writesSinceTrim ?? 0) + 1
+    if (ctx._writesSinceTrim < TRIM_EVERY_N_WRITES) return
+    ctx._writesSinceTrim = 0
+    try {
+        const trim = trimOldHistoryBatches(await storageService.getAllRaw('index'))
+        if (trim.removeKeys.length) {
+            await storageService.batchRemove('index', trim.removeKeys)
+            logger.debug(`首页视频推荐历史｜已裁剪最老批次 ${trim.removeKeys.length} 条（保留 ${trim.keptBatches} 批）`)
+        }
+    } catch (error) {
+        // 裁剪失败不影响本次记录
+        logger.warn('首页视频推荐历史｜裁剪旧批次失败', error)
+    }
 }
 export const homeHistoryFeatures = {
     async setRecordRecommendVideoHistory (this: HomeHistoryContext, snapshot?: RecommendCardSnapshot[]): Promise<void> {
@@ -203,27 +224,39 @@ export const homeHistoryFeatures = {
         if (keys.length) await storageService.batchRemove('index', keys)
         this._pendingSnapshots = []
         this._panelRenderChain = null
+        this._panelRefreshQueued = false
         const popover = document.getElementById('indexRecommendVideoHistoryPopover')
         if (popover) {
             popover.hidePopover()
         }
     },
     /**
-     * 面板刷新串行入口：所有刷新请求排成一条链，前一条渲染完才轮到下一条。
+     * 面板刷新入口：串行 + 合并末次。
      *
-     * 背景：换一换时点击和观察器各触发一次刷新，两次都异步读库 + 动态 import Vue +
+     * 背景一（串行）：换一换时点击和观察器各触发一次刷新，两次都异步读库 + 动态 import Vue +
      * 重建面板。旧实现直接 void 并发调用，慢的那次会拿到更早的库快照、却最后渲染，
-     * 把刚写入的新批次盖掉 —— 用户看到「新批次没置顶」。串行化后最后一次必然读到最新库。
+     * 把刚写入的新批次盖掉 —— 用户看到「新批次没置顶」。
+     * 背景二（合并）：一次换一换会触发三次刷新（点击、观察器落定、打开弹窗），逐条排队等于
+     * 完整渲染三次。串行链跑到一半时新来的请求不排队，而是打标记；当前这条渲染完再补跑一次，
+     * 补跑必然读到最新库，因为排在它前面的写入都已落地。
      */
     async refreshHistoryPanel (this: HomeHistoryContext): Promise<void> {
-        const previous = this._panelRenderChain ?? Promise.resolve()
-        const next = previous.catch(() => {}).then(async () => {
-            if (this._disposed) return
-            await this.generatorIndexRecommendVideoHistoryContents()
-        })
-        this._panelRenderChain = next
-        await next
-        if (this._panelRenderChain === next) this._panelRenderChain = null
+        this._panelRefreshQueued = true
+        // 已有渲染在跑：它结束时会自己补跑，这里直接返回，不再叠加一条链
+        if (this._panelRenderChain) return this._panelRenderChain
+        const run = async (): Promise<void> => {
+            while (this._panelRefreshQueued && !this._disposed) {
+                this._panelRefreshQueued = false
+                await this.generatorIndexRecommendVideoHistoryContents()
+            }
+        }
+        const chain = run()
+        this._panelRenderChain = chain
+        try {
+            await chain
+        } finally {
+            if (this._panelRenderChain === chain) this._panelRenderChain = null
+        }
     },
     /**
      * 渲染弹窗内容：宿主负责读库、排序与标题计数，列表区（分类栏 + 视频列表 +

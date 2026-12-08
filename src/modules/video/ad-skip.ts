@@ -13,6 +13,8 @@ import {
     createSkipMatcher,
     sanitizeSegments,
     findSkipTargetInSortedSegments,
+    shouldRunAiIdentify,
+    shouldDetachSkipListeners,
     classifyIdentifyResult,
     isChineseAiSubtitle,
     isAdCacheExpired,
@@ -70,8 +72,9 @@ function isAdGenerationCurrent (this: AdSkipContext, generation: number): boolea
  * 否则一次长达两分钟的 AI 识别会把旧视频的片段跳到新视频上。
  */
 async function runIdentifyAdvertisementFlow (this: AdSkipContext, generation: number): Promise<unknown> {
-    // 缓存片段已由 loadCachedSkipSegments 应用过，避免重复绑定跳过监听
-    if (this._skipCacheApplied) return
+    // 说明：这里**不再**因「缓存片段已应用」而整体返回 —— 旧写法直接 return，
+    // 导致任何有过缓存片段的视频永远不做 AI 识别。是否补全由下面「有无缓存片段」决定。
+    // 重复绑定由 autoSkipAdvertisementSegments 内部的 _detachAdSkipListeners 兜住。
     // ss 链接也会尝试解析出当前分集（解析失败才放弃，见 resolveSkipTargetId）
     const bvid = await this.resolveSkipTargetId()
     if (!bvid || !isAdGenerationCurrent.call(this, generation)) return
@@ -83,8 +86,12 @@ async function runIdentifyAdvertisementFlow (this: AdSkipContext, generation: nu
             // 读回必须过校验：缓存里的片段会直接写进 video.currentTime，
             // 非法值（NaN / 负数 / 超大值）会让播放器乱跳或抛异常（2026-10-23 审查发现）
             const segments = sanitizeSegments(cached.segments || cached)
-            if (isAdGenerationCurrent.call(this, generation)) this.autoSkipAdvertisementSegments(segments)
-            return segments
+            if (!shouldRunAiIdentify(segments)) {
+                // 已有片段：只需确保监听在（换集后可能已被解绑），不重复调 AI
+                if (isAdGenerationCurrent.call(this, generation)) this.autoSkipAdvertisementSegments(segments)
+                return segments
+            }
+            // 空片段 = AI 曾经的「确认无广告」负缓存：继续往下，让远程共享缓存有机会覆盖这个结论
         }
     } catch (error) {
         logger.debug('自动跳过广告丨本地缓存读取失败', error)
@@ -290,9 +297,12 @@ export const adSkipFeatures = {
                         video.currentTime = skipTo
                     }
                 }
-                if (matcher.isFinishedAt(video.currentTime)) {
+                // 只在播放真正结束时解绑。旧写法用 matcher.isFinishedAt(currentTime)（即 currentTime > lastEnd），
+                // 进度一旦越过最后一个片段终点就摘掉全部监听：用户拖回广告段、或换集后旧时间轴尚未同步时，
+                // 都不会再判定，等于这一集后半程彻底失去保护。
+                if (shouldDetachSkipListeners(video)) {
                     this._detachAdSkipListeners()
-                    logger.info('自动跳过广告丨所有广告已处理完成，移除事件监听器')
+                    logger.info('自动跳过广告丨播放结束，移除事件监听器')
                 }
             }
             this._adVideo = video
@@ -434,6 +444,7 @@ export const adSkipFeatures = {
     // 番剧页专用：仅从缓存加载跳过片段（片头片尾等），不执行AI识别
     async loadCachedSkipSegments (this: AdSkipContext): Promise<SkipSegment[] | undefined> {
         if (!this.userConfigs.auto_skip) return
+        // 30 秒内已应用过同一批缓存就不重复绑定（定时器在 _markSkipCacheApplied 里复位）
         if (this._skipCacheApplied) return
         // ss 链接也会尝试解析出当前分集（解析失败才放弃，见 resolveSkipTargetId）
         const bvid = await this.resolveSkipTargetId()

@@ -53,12 +53,19 @@ export const isSameCardSet = (before: Set<string>, after: Set<string>): boolean 
     for (const id of before) if (!after.has(id)) return false
     return true
 }
-/** 批次 ID：毫秒时间戳 + 单调计数，避免同一毫秒内两次批次写进同一个 key */
+/**
+ * 批次 ID：毫秒时间戳 + 单调计数，避免同一毫秒内两次批次写进同一个 key。
+ *
+ * 它同时是记录的 `sessionTimestamp`（排序依据）和存储 key 的后缀，所以必须单调递增；
+ * 但补偿出来的值可能比墙上时间快几百毫秒，不要把它当「记录时刻」给别处做时间差计算。
+ */
 let lastBatchId = 0
 export const nextBatchId = (): number => {
     lastBatchId = Math.max(Date.now(), lastBatchId + 1)
     return lastBatchId
 }
+/** 批次 ID 对应的真实时刻：与 sessionTimestamp 同名会让人误以为后者是墙上时间 */
+export const batchWallClock = (batchId: number, now = Date.now()): number => Math.min(batchId, now)
 /**
  * 判断一条 `index` 库的原始记录是否属于首页推荐历史。
  * 该库同时存着 UP 黑名单的旧版迁移键（`blocked-up:<uid>`），清空历史时必须按值筛选，

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import './browser-stubs.js'
 import {
     sortAndDedupeHistoryRecords,
-    findDuplicateHistoryRecords,
+    trimOldHistoryBatches,
     historyIdentity
 } from '@/modules/home/history-records'
 const raw = (key: string, value: Record<string, unknown> = {}) => ({ key, value })
@@ -96,18 +96,23 @@ test('historyIdentity：bvid/aid/番剧/无 id 各形态归一', () => {
     assert.equal(historyIdentity({ url: 'https://www.bilibili.com/read/cv12345/?from=feed' }), 'url:https://www.bilibili.com/read/cv12345')
     assert.equal(historyIdentity({ _key: 'k1::999' }), 'key:k1')
 })
-test('findDuplicateHistoryRecords：仍可找出同一视频的旧行（供手动清理使用）', () => {
+test('trimOldHistoryBatches：整批裁剪最老的批次，批内一条不动', () => {
+    // 三批，每批两条；只留两批 → 最老的 100 批整批删除
     const list = [
-        raw(`${BV}::300`, { title: '同名视频', url: `${VIDEO}?vd_source=x`, order: 0, sessionTimestamp: 300 }),
-        raw(`${BV}::100`, { title: '同名视频', url: VIDEO, order: 1, sessionTimestamp: 100 }),
-        raw('BV2xx411c7mD::100', { title: '另一条', url: 'https://www.bilibili.com/video/BV2xx411c7mD', sessionTimestamp: 100 })
+        raw(`${BV}::300`, { title: '同名视频', url: VIDEO, order: 0, sessionTimestamp: 300 }),
+        raw('BV2xx411c7mD::300', { title: '另一条', url: 'https://www.bilibili.com/video/BV2xx411c7mD', order: 1, sessionTimestamp: 300 }),
+        raw(`${BV}::200`, { title: '同名视频', url: VIDEO, order: 0, sessionTimestamp: 200 }),
+        raw('BV2xx411c7mD::200', { title: '另一条', url: 'https://www.bilibili.com/video/BV2xx411c7mD', order: 1, sessionTimestamp: 200 }),
+        raw(`${BV}::100`, { title: '同名视频', url: VIDEO, order: 0, sessionTimestamp: 100 }),
+        raw('BV2xx411c7mD::100', { title: '另一条', url: 'https://www.bilibili.com/video/BV2xx411c7mD', order: 1, sessionTimestamp: 100 })
     ]
-    const duplicates = findDuplicateHistoryRecords(list)
-    assert.equal(duplicates.length, 1)
-    assert.equal(duplicates[0].key, `${BV}::100`)
-    assert.equal(duplicates[0].identity, `video:${BV.toLowerCase()}`)
-    assert.equal(duplicates[0].keptKey, `${BV}::300`)
-    assert.equal(duplicates[0].keptSessionTimestamp, 300)
-    assert.deepEqual(findDuplicateHistoryRecords([raw('', { url: VIDEO }), raw('', { url: VIDEO })]), [])
-    assert.deepEqual(findDuplicateHistoryRecords(null), [])
+    const trimmed = trimOldHistoryBatches(list, 2)
+    assert.equal(trimmed.keptBatches, 2)
+    // 同一批里的两条一起删，否则旧批会被拆散成散落的下半截
+    assert.deepEqual(trimmed.removeKeys.sort(), [`${BV}::100`, 'BV2xx411c7mD::100'])
+    // 未超阈值时不删任何东西
+    assert.deepEqual(trimOldHistoryBatches(list, 10), { removeKeys: [], keptBatches: 3 })
+    // 无 key 的记录删不掉，直接跳过（不报错也不额外计数）
+    assert.deepEqual(trimOldHistoryBatches([raw('', { url: VIDEO, sessionTimestamp: 1 })], 0), { removeKeys: [], keptBatches: 0 })
+    assert.deepEqual(trimOldHistoryBatches(null, 2), { removeKeys: [], keptBatches: 0 })
 })

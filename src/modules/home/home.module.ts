@@ -30,6 +30,8 @@ interface HomeModuleContext {
     _disposed: boolean
     _pendingSnapshots: Array<{ cards: RecommendCardSnapshot[], batchId: number }>
     _panelRenderChain?: Promise<void> | null
+    _panelRefreshQueued?: boolean
+    _writesSinceTrim?: number
     _rollWatcher?: HomeRollWatcher | null
     _historyListClickBound?: boolean
     _historySearchCleanup?: (() => void) | null
@@ -64,7 +66,10 @@ export default {
         this._disposed = true
         this.cancelRecommendChangeWatcher()
         this._pendingSnapshots = []
+        // 在途的刷新链读的是同一个 _disposed，会在当前这轮渲染后自行退出；
+        // 只清引用，别 await —— 卸载路径不能卡在一次动态 import 上
         this._panelRenderChain = null
+        this._panelRefreshQueued = false
         this._cleanup?.forEach(cleanup => cleanup())
         this._cleanup = []
         // 设置弹窗宿主：释放 Vue 实例与 resize/nav 监听（2026-10-23 审查发现）

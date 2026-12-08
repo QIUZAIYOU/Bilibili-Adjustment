@@ -159,8 +159,34 @@ export const pullSync = async (): Promise<SyncResult> => {
     await writeState(next)
     return { ok: true, message: '已同步云端数据', state: next }
 }
+/**
+ * 正在进行的推送 / 飞行期间又有新变更的标记（互斥 + 合并末次）。
+ *
+ * 为什么需要：一次操作可能连着触发多个 CONFIG_CHANGED / UP_BLOCKLIST_CHANGED。
+ * schedulePush 的 1500ms 防抖只重置定时器，挡不住「上一次 push 还在飞、下一次已经起跑」；
+ * 两次并发 push 拿同一个 baseRevision，服务端乐观锁必然判一次 409 —— 控制台那行红字来源于此。
+ * 现在：已有推送在飞时不再发新请求，只打标记；那次结束后补推一次，届时读到的是最新数据与 revision。
+ */
 /** 推送本地完整载荷；revision 冲突时拉取合并后重试一次 */
 export const pushSync = async (): Promise<SyncResult> => {
+    if (pushInFlight) {
+        pushQueued = true
+        return pushInFlight
+    }
+    const task = runPush()
+    pushInFlight = task
+    try {
+        return await task
+    } finally {
+        if (pushInFlight === task) pushInFlight = null
+        // 飞行期间又有变更：补推一次（此时读到的是最新状态，不会与刚才那次撞 revision）
+        const shouldRepeat = pushQueued
+        pushQueued = false
+        if (shouldRepeat && started) schedulePush()
+    }
+}
+/** 真正的推送实现（不含互斥） */
+const runPush = async (): Promise<SyncResult> => {
     let state = await readState()
     if (!state) return { ok: false, message: '还没有开启同步' }
     const mismatch = await checkAccount(state)
@@ -251,6 +277,9 @@ export const disableSync = async (deleteRemote = false): Promise<SyncResult> => 
 }
 export const getSyncState = readState
 let pushTimer: ReturnType<typeof setTimeout> | null = null
+/** 正在进行的推送 / 飞行期间又有新变更的标记（互斥 + 合并末次，见 pushSync） */
+let pushInFlight: Promise<SyncResult> | null = null
+let pushQueued = false
 let started = false
 let applying = false
 const schedulePush = (): void => {
