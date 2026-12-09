@@ -114,6 +114,18 @@ export const RULES = [
         run: ({ read, srcFiles }) => srcFiles.filter(file => !isBridge(file)).flatMap(file => (/^\s*import[^\n]*from\s+['"][^'"]*lazy-panels?['"]/m.test(read(file)) ? [`${file} 静态 import 了 Vue 桥模块`] : []))
     },
     {
+        id: 'wbi-doc-first',
+        description: '手写 WBI 签名前先照 docs/bilibili-wbi-signature.md（已用官方向量校验）',
+        run: ({ read, srcFiles }) => {
+            // 打乱表是 WBI 签名的唯一指纹：出现它就说明在自实现签名，必须对照文档而非重造
+            const owners = srcFiles.filter(file => /MIXIN_KEY_ENC_TAB|get_mixin_key/.test(stripLineComments(read(file))))
+            if (!owners.length) return []
+            return read('docs/bilibili-wbi-signature.md')
+                ? []
+                : ['src 出现 WBI 签名实现，但 docs/bilibili-wbi-signature.md 缺失（412/-352 排查先看该文档）']
+        }
+    },
+    {
         id: 'no-mangle-properties',
         description: '禁止开启 terser mangle.properties',
         run: ({ read }) => (/mangle\s*:\s*\{[^}]*properties/.test(stripLineComments(read('vite.config.js'))) ? ['vite.config.js 启用了 mangle.properties'] : [])

@@ -50,12 +50,13 @@ test('变异必被拦：每条规则的注入都能被对应 id 抓住', () => {
         ['no-data-v-query', { 'src/a.ts': 'const el = document.querySelectorAll("[data-v-1]") as unknown\n' }],
         ['gm-api-only-in-wrapper', { 'src/a.ts': 'GM_setValue("k", 1)\n' }],
         ['bridge-only-dynamic', { 'src/ui/lazy-panel.ts': 'export const A = 1\n', 'src/a.ts': 'import { A } from "./ui/lazy-panel"\nexport const b = A\n' }],
-        ['no-mangle-properties', { 'vite.config.js': 'export default { build: { terserOptions: { mangle: { properties: { regex: /^_/ } } } } }\n' }]
+        ['no-mangle-properties', { 'vite.config.js': 'export default { build: { terserOptions: { mangle: { properties: { regex: /^_/ } } } } }\n' }],
+    ['wbi-doc-first', { 'src/shared/wbi.ts': 'const MIXIN_KEY_ENC_TAB = [46, 47]\nexport default MIXIN_KEY_ENC_TAB\n' }]
     ]
     mutations.forEach(([id, patch]) => {
         withFixture(patch, ids => assert.ok(ids.includes(id), `注入 ${id} 后应被拦，实际失败项：${ids.join(',') || '无'}`))
     })
 })
 test('规则数量与变异样本一一对应（新增规则必须补变异）', () => {
-    assert.equal(RULES.length, 9)
+    assert.equal(RULES.length, 10)
 })
