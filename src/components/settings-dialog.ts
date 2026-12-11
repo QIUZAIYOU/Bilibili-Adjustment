@@ -133,37 +133,95 @@ export class SettingsDialogHost {
      */
     async mountVuePanel (popover: SettingsPopover | null, mountId: string, schema: SettingItemSchema[]): Promise<VueSettingsPanelHandleLike | null> {
         this.unmountVuePanel()
-        this._activeSchema = schema
         const mountEl = popover?.querySelector(`#${mountId}`) as HTMLElement | null
         if (!mountEl) return null
-        // 动态选项对象必须与面板共享**同一引用**（面板对其做 reactive 代理，就地更新才触发重渲染）
-        const dynamicOptions = this._pendingModelOptions || (this.userConfigs.ai_model
-            ? { ai_model: [{ value: this.userConfigs.ai_model, label: this.userConfigs.ai_model }]}
-            : { ai_model: []})
-        this._pendingModelOptions = dynamicOptions
         try {
-            const panel = await mountVueSettingsPanel(mountEl, {
-                schema,
-                // configs / dynamicOptions 传宿主自身持有的对象；面板据此建立**响应式代理**并回传，
-                // 宿主后续所有写入必须走 these proxy（见 saveConfig / syncVueDynamicOptions）
-                configs: this.userConfigs,
-                dynamicOptions,
-                onChange: (key, value) => this.handleVueConfigChange(key, value, popover),
-                onValidate: key => this.handleValidateClick(key, popover),
-                onRefresh: key => this.handleRefreshClick(key, popover),
-                onAction: key => { void this.handleActionClick(key, popover) },
-                // 渲染期错误（如响应式/渲染函数异常）改为轻量提示，避免面板空白卡死
-                onError: error => this.showPanelLoadFailure(error)
-            })
-            this._vuePanel = panel
-            this._vueBridge = panel.bridge
-            this._vueConfigsProxy = panel.bridge?.configs || null
-            this._vueDynamicOptionsProxy = (panel.bridge?.dynamicOptions as DynamicOptions | undefined) || null
+            const panel = await this.mountPanelInto(mountEl, schema, popover)
+            this.applyPanelHandle(panel)
             return panel
         } catch (error) {
             this.showPanelLoadFailure(error)
             return null
         }
+    }
+    /**
+     * 把面板挂到指定容器
+     *
+     * 失败直接抛给调用方：首次渲染要显示兜底提示（showPanelLoadFailure），
+     * 就地重建则应该悄悄回退到「摘掉重开」，不能把兜底提示写进正在显示的面板。
+     */
+    async mountPanelInto (mountEl: HTMLElement, schema: SettingItemSchema[], popover: SettingsPopover | null): Promise<VueSettingsPanelHandleLike> {
+        this._activeSchema = schema
+        // 动态选项对象必须与面板共享**同一引用**（面板对其做 reactive 代理，就地更新才触发重渲染）
+        const dynamicOptions = this._pendingModelOptions || (this.userConfigs.ai_model
+            ? { ai_model: [{ value: this.userConfigs.ai_model, label: this.userConfigs.ai_model }]}
+            : { ai_model: []})
+        this._pendingModelOptions = dynamicOptions
+        return mountVueSettingsPanel(mountEl, {
+            schema,
+            // configs / dynamicOptions 传宿主自身持有的对象；面板据此建立**响应式代理**并回传，
+            // 宿主后续所有写入必须走 these proxy（见 saveConfig / syncVueDynamicOptions）
+            configs: this.userConfigs,
+            dynamicOptions,
+            onChange: (key, value) => this.handleVueConfigChange(key, value, popover),
+            onValidate: key => this.handleValidateClick(key, popover),
+            onRefresh: key => this.handleRefreshClick(key, popover),
+            onAction: key => { void this.handleActionClick(key, popover) },
+            // 渲染期错误（如响应式/渲染函数异常）改为轻量提示，避免面板空白卡死
+            onError: error => this.showPanelLoadFailure(error)
+        })
+    }
+    /** 记录面板实例与响应式代理（宿主后续所有写入都必须走这些代理） */
+    applyPanelHandle (panel: VueSettingsPanelHandleLike): void {
+        this._vuePanel = panel
+        this._vueBridge = panel.bridge
+        this._vueConfigsProxy = panel.bridge?.configs || null
+        this._vueDynamicOptionsProxy = (panel.bridge?.dynamicOptions as DynamicOptions | undefined) || null
+    }
+    /**
+     * 面板 DOM 就绪后的统一增强：原生 select 的自绘替身 + tooltip
+     *
+     * tooltip 是单例且插在 popover 内（顶层 top layer 会遮住 body 上的提示），
+     * 容器销毁后必须重置，否则下一次会复用指向已移除节点的 container。
+     */
+    applyPanelEnhancements (popover: SettingsPopover | null): void {
+        enhanceCustomSelects(popover)
+        destroyTooltip()
+        initTooltip({ delay: 300, container: popover as HTMLElement })
+        requestAnimationFrame(() => {
+            bindTooltipIcons()
+        })
+    }
+    /**
+     * 就地重建当前弹窗的表单（展开隐藏分组时用）
+     *
+     * 不能走「摘掉弹窗再重开」：那段时间弹窗不在 DOM 里，浏览器把页面画出来，整屏闪一下。
+     * 这里先把新面板渲染到游离的 `.adjustment-form` 容器上（旧面板照常可见），
+     * 再在**同一个同步块**里卸载旧面板、把容器换进弹窗 —— 中间没有 await，浏览器不会绘制到半个状态。
+     * @returns 是否成功；false 表示未改动现有 DOM，调用方自行回退
+     */
+    async remountPanelInPlace (popover: SettingsPopover, mountId: string, schema: SettingItemSchema[]): Promise<boolean> {
+        const mountEl = popover.querySelector(`#${mountId}`) as HTMLElement | null
+        if (!mountEl || !this._vuePanel) return false
+        const nextForm = document.createElement('div')
+        nextForm.className = 'adjustment-form'
+        nextForm.id = mountId
+        let panel: VueSettingsPanelHandleLike
+        try {
+            panel = await this.mountPanelInto(nextForm, schema, popover)
+        } catch (error) {
+            logger.warn('设置面板丨就地重建失败，回退到重开弹窗', error)
+            return false
+        }
+        const savedScrollTop = popover.scrollTop
+        this.unmountVuePanel()
+        mountEl.replaceWith(nextForm)
+        this.applyPanelHandle(panel)
+        this.applyPanelEnhancements(popover)
+        // 导航按新 DOM 重建：新分组已在文档里，refresh() 会去掉对应按钮的 is-hidden
+        this.setupSettingsNav(popover, schema)
+        popover.scrollTop = Math.min(savedScrollTop, Math.max(0, popover.scrollHeight - popover.clientHeight))
+        return true
     }
     /**
      * Vue 面板不可用时的兜底提示（加载/渲染失败）
@@ -346,16 +404,9 @@ export class SettingsDialogHost {
         // 挂载完成后再做自绘下拉与 tooltip 增强，因为对应 DOM（select/输入框）由组件渲染
         await this.mountVuePanel(popover, 'VideoSettingsFormMount', videoSettingsConfig)
         this.setupSettingsNav(popover, videoSettingsConfig)
-        // 原生 select 视觉替身：套自绘下拉（trigger+菜单），数据/事件仍走原生 select
-        enhanceCustomSelects(popover)
-        // 初始化 tooltip 并将 tooltip 元素插入 popover 内，避免被 popover 的顶层(top layer)遮挡
-        // 说明：TooltipComponent 只消费 delay / container（hideDelay 从未被读取），故不再传入
+        // 原生 select 视觉替身 + tooltip（tooltip 插进 popover 内，避免被顶层 top layer 遮挡）
         // 审查 W7：单例 tooltip 在容器被销毁后必须重置（理由同动态页分支）
-        destroyTooltip()
-        initTooltip({ delay: 300, container: popover as HTMLElement })
-        requestAnimationFrame(() => {
-            bindTooltipIcons()
-        })
+        this.applyPanelEnhancements(popover)
         // 异步获取完整模型列表并更新（不阻塞初始化流程）
         this.fetchDynamicOptions().then(options => {
             if (!options?.ai_model) return
@@ -445,15 +496,22 @@ export class SettingsDialogHost {
                 titleClicks = 0
                 revealInFlight = true
                 revealHiddenSkipUi()
-                // 摘掉当前弹窗（连同 Vue 实例）后重开：openSettings 会走完整 render，visible 重新求值，
-                // 导航也会自动补上新增的两个分组。pointerEvents 先放开，重开时 toggle 会重新置为 none。
-                app.style.pointerEvents = 'auto'
-                popover.__popoverDismissCleanup?.()
-                popover.__popoverDismissCleanup = null
-                destroyTooltip()
-                this.unmountVuePanel()
-                popover.remove()
-                void this.openSettings().finally(() => { revealInFlight = false })
+                // 就地重建表单：弹窗全程留在 DOM 里，不会出现「摘掉再重开」那一下空屏。
+                // 面板重渲染时 visible() 重新求值，两组设置与导航项随之出现。
+                void (async () => {
+                    const schema = this.pageType === 'dynamic' ? dynamicSettingsConfig : videoSettingsConfig
+                    const mountId = this.pageType === 'dynamic' ? 'DynamicSettingsFormMount' : 'VideoSettingsFormMount'
+                    if (await this.remountPanelInPlace(popover, mountId, schema)) return
+                    // 回退（面板没挂上、没有挂载点等）：照旧摘掉重开。pointerEvents 先放开，
+                    // 重开时 toggle 会重新置为 none。
+                    app.style.pointerEvents = 'auto'
+                    popover.__popoverDismissCleanup?.()
+                    popover.__popoverDismissCleanup = null
+                    destroyTooltip()
+                    this.unmountVuePanel()
+                    popover.remove()
+                    await this.openSettings()
+                })().finally(() => { revealInFlight = false })
             })
         }
     }
@@ -948,14 +1006,9 @@ export class SettingsDialogHost {
         this.setupSettingsNav(popover, dynamicSettingsConfig)
         if (panel) {
             // 表单 DOM 就绪后应用自绘下拉与 tooltip 增强
-            enhanceCustomSelects(popover)
             // 审查 W7：tooltip 是单例，容器随弹窗销毁后必须重置，否则下一次打开会复用
             // 指向已从文档移除的 container（提示不显示或漂到页面左上角）
-            destroyTooltip()
-            initTooltip({ delay: 300, container: popover as HTMLElement })
-            requestAnimationFrame(() => {
-                bindTooltipIcons()
-            })
+            this.applyPanelEnhancements(popover)
         }
     }
     async initDynamicSettingsEventListeners (): Promise<void> {

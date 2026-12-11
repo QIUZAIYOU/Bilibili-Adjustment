@@ -6,7 +6,6 @@ import { buildUpdatesString } from './scripts/lib/updates.mjs'
 import path from 'path'
 import url from 'url'
 import { execFileSync } from 'node:child_process'
-import VitePluginBundleObfuscator from 'vite-plugin-bundle-obfuscator'
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url))
 /**
  * 构建标识：git 短 SHA（工作区有未提交改动时带 -dirty）。
@@ -121,42 +120,8 @@ export default defineConfig(({ mode }) => ({
                 }
             }
         }),
-        // 混淆分级（报告 §4.5）：dev 构建不混淆（便于调试与体积对比）；
-        // 生产保留字符串数组/自保护/控制流，但关闭 debugProtectionInterval（定时反调试会持续占用主线程）
-        // 并下调 deadCode 阈值，换取启动开销与产物体积的平衡。
-        // 调试开关：`ADJ_NO_OBF=1 npm run build` 可产出「与生产同构但不混淆」的 bundle，便于定位运行时问题。
-        VitePluginBundleObfuscator({
-            excludes: [],
-            enable: mode !== 'development' && process.env.ADJ_NO_OBF !== '1',
-            log: false,
-            autoExcludeNodeModules: false,
-            threadPool: true,
-            options: {
-                compact: true,
-                controlFlowFlattening: true,
-                controlFlowFlatteningThreshold: 0.5,
-                deadCodeInjection: true,
-                deadCodeInjectionThreshold: 0.2,
-                debugProtection: true,
-                debugProtectionInterval: 0,
-                disableConsoleOutput: true,
-                identifierNamesGenerator: 'hexadecimal',
-                numbersToExpressions: true,
-                renameGlobals: true,
-                selfDefending: true,
-                simplify: true,
-                splitStrings: true,
-                splitStringsChunkLength: 5,
-                stringArray: true,
-                stringArrayEncoding: ['base64'],
-                stringArrayIndexShift: true,
-                stringArrayRotate: true,
-                stringArrayShuffle: true,
-                stringArrayWrappersCount: 2,
-                stringArrayWrappersChainedCalls: true,
-                transformObjectKeys: true,
-                unicodeEscapeSequence: true
-            }
-        })
+        // 混淆不在这里：vite-plugin-monkey 在 generateBundle 之后才拼出最终 .user.js，
+        // 插件阶段的处理会全部丢掉。产物级混淆由 scripts/obfuscate-dist.mjs 在 build 末尾负责，
+        // 调试开关同样是 `ADJ_NO_OBF=1 npm run build`（出可读产物）。
     ]
 }))
