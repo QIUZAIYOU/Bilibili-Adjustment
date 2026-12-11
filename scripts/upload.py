@@ -42,7 +42,7 @@ DIST_FILES = [
 # 远程提示词/覆盖表等「热更资产」目录（服务器上 meta.js 同级的子目录）
 HOT_CONFIG_DIR = 'hot-config'
 # 热更资产：dist/hot-config/<生成物> 与仓库 hot-config/<人工维护>
-HOT_CONFIG_DIST_FILES = ['ad-detection-prompt.js']
+HOT_CONFIG_DIST_FILES = ['analysis-prompt.js']
 HOT_CONFIG_REPO_FILES = ['selectors.js', 'ai-providers.js', 'regexps.js', 'templates.js', 'themes.js']
 
 # www 落地页文件
@@ -247,7 +247,7 @@ def upload_hot_config(scp_cmd, ssh_cmd, root, remote_dir, user, host):
             print(f'⚠️ 缺少 dist/{HOT_CONFIG_DIR}/{name}（请先 npm run build 或 npm run build:hot-config），跳过')
             ok = False
             continue
-        if name == 'ad-detection-prompt.js':
+        if name == 'analysis-prompt.js':
             try:
                 with open(local_path, encoding='utf-8') as handle:
                     meta = json.loads(handle.read())

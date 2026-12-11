@@ -12,7 +12,7 @@ import { updateService } from '@/services/update.service'
 import { formatPendingUpdateHint } from '@/utils/update-policy'
 import { maskConfigValueForKey } from '@/shared/sensitive-keys'
 import { parseSettingsPayload, splitKnownEntries, buildSettingsExportPayload, formatImportSummary, formatLocalDateStamp, MAX_IMPORT_ENTRIES } from '@/utils/settings-transfer'
-import { videoSettingsConfig, dynamicSettingsConfig } from '@/config/settings-config'
+import { videoSettingsConfig, dynamicSettingsConfig, revealHiddenSkipUi, resetHiddenSkipUi } from '@/config/settings-config'
 import { fetchModels, clearModelCache, validateApiKey } from '@/services/ai.service'
 import { initTooltip, destroyTooltip, bindTooltipIcons } from '@/components/tooltip-component'
 import { mountVueSettingsPanel } from '@/ui/settings'
@@ -31,6 +31,10 @@ interface VueSettingsPanelHandleLike {
 }
 /** 设置弹窗根元素（带轻量关闭清理句柄） */
 type SettingsPopover = HTMLElement & { __popoverDismissCleanup?: (() => void) | null }
+/** 标题连点次数：达到后展开默认隐藏的「跳过片段 / AI 识别」两组（刻意不公开的入口，别写进文档） */
+const HIDDEN_SETTINGS_CLICKS = 7
+/** 连点展开正在重建面板：这段时间里的 closed 是它自己摘的弹窗，不能把刚展开的分组又藏回去 */
+let revealInFlight = false
 /** 动态选项（如模型列表） */
 type DynamicOptions = Record<string, Array<{ value: unknown; label: unknown }>>
 /** 带反馈状态的按钮元素 */
@@ -407,8 +411,12 @@ export class SettingsDialogHost {
             const isOpen = (e as ToggleEvent).newState === 'open'
             const isClosed = (e as ToggleEvent).newState === 'closed'
             if (isOpen) app.style.pointerEvents = 'none'
+            // 已被「标题连点展开」主动摘掉的旧弹窗可能迟到一条 closed：别让它再去关新面板
+            if (isClosed && !popover.isConnected) return
             if (isClosed) {
                 app.style.pointerEvents = 'auto'
+                // 关掉设置就回到隐藏态：下次打开要重新点标题 7 次才展开
+                if (!revealInFlight) resetHiddenSkipUi()
                 popover.__popoverDismissCleanup?.()
                 popover.__popoverDismissCleanup = null
                 destroyTooltip()
@@ -425,6 +433,29 @@ export class SettingsDialogHost {
         // 绑定导入导出事件
         this.bindImportExportEvents(popover)
         this.bindVersionUpdateCheck(popover)
+        // 隐藏入口：标题连点 7 次展开「跳过片段 / AI 识别」两组（会话内有效，刷新即恢复隐藏）
+        const title = popover.querySelector('.adjustment-popover-title')
+        if (title) {
+            let titleClicks = 0
+            addEventListenerToElement(title, 'click', (event: Event) => {
+                // 标题栏里可能有按钮（关闭/版本号），点这些不算
+                if ((event.target as Element | null)?.closest('button')) return
+                titleClicks += 1
+                if (titleClicks < HIDDEN_SETTINGS_CLICKS) return
+                titleClicks = 0
+                revealInFlight = true
+                revealHiddenSkipUi()
+                // 摘掉当前弹窗（连同 Vue 实例）后重开：openSettings 会走完整 render，visible 重新求值，
+                // 导航也会自动补上新增的两个分组。pointerEvents 先放开，重开时 toggle 会重新置为 none。
+                app.style.pointerEvents = 'auto'
+                popover.__popoverDismissCleanup?.()
+                popover.__popoverDismissCleanup = null
+                destroyTooltip()
+                this.unmountVuePanel()
+                popover.remove()
+                void this.openSettings().finally(() => { revealInFlight = false })
+            })
+        }
     }
     /**
      * 设置弹窗左侧的分组导航：列出 schema 里的 section，点击平滑跳转。

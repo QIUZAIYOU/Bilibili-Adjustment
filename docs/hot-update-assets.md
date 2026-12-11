@@ -12,7 +12,7 @@
 ├── bilibili-adjustment.meta.js
 ├── version.json
 └── hot-config/                     # ← 热更资产统一放这里
-    ├── ad-detection-prompt.js      # 广告识别提示词（构建生成）
+    ├── analysis-prompt.js      # 广告识别提示词（构建生成）
     ├── selectors.js                # 元素选择器覆盖表（仓库内维护）
     ├── ai-providers.js             # AI 提供商端点/默认模型覆盖表（仓库内维护）
     ├── regexps.js                  # B 站解析正则覆盖表（仓库内维护）
@@ -26,7 +26,7 @@
 
 | 文件 | 真源 | 如何更新 |
 |---|---|---|
-| `ad-detection-prompt.js` | `src/shared/ad-detection-prompt.ts` | `npm run build:hot-config` 生成 → 上传 |
+| `analysis-prompt.js` | `src/shared/ad-detection-prompt.ts` | `npm run build:hot-config` 生成 → 上传 |
 | 其余 5 张覆盖表 | 服务器上的文件本身（仓库内 `hot-config/` 保留一份副本） | 直接改文件 → 上传 |
 
 ## 2. 五类热更配置
@@ -38,7 +38,7 @@
 | `regexps` | 覆盖 `src/shared/regexps.ts` 里已有的 30 个正则（`video` 8 个 / `dynamic` 8 个 / `common` 14 个）的**源串** | **不能改 flags**（与调用点语义绑定）；过 ReDoS 启发式 + `new RegExp` 编译 |
 | `templates` | 覆盖 `src/shared/templates/index.js` 已注册的 23 个模板 HTML | 必须保留内置模板的**全部 `[[占位符]]` 与 `id="..."`**；禁 `<script>`/内联事件/`javascript:` |
 | `themes` | 覆盖 `night`/`light`/`dark` 里**已有 token** 的色值、已有阴影值 | 不能新增 token（保证「三主题 token 集合一致」）；值要过色值/CSS 值安全校验 |
-| `ad-detection-prompt` | 整份广告识别提示词 | —— |
+| `analysis-prompt` | 整份广告识别提示词 | —— |
 
 载荷格式（`hot-config/*.js` 的实际内容）：
 

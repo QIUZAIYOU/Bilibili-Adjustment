@@ -17,7 +17,7 @@ const stubFetch = (captured: Array<{ url: string, options: RequestInit }>) => {
     globalThis.fetch = (async (input: RequestInfo | URL, options: RequestInit = {}) => {
         const url = String(input)
         captured.push({ url, options })
-        const body = url.includes('ad-detection-prompt')
+        const body = url.includes('analysis-prompt')
             ? JSON.stringify({ version: '3.36.6', hash: 'deadbeefcafe', updatedAt: '2026-09-23T00:00:00.000Z', prompt: AD_DETECTION_PROMPT })
             : JSON.stringify({ table: url.split('/').pop()?.replace('.js', ''), overrides: {}})
         return { ok: true, status: 200, text: async () => body } as unknown as Response
@@ -41,7 +41,7 @@ test('远程提示词：同样带 cache:no-store', async () => {
     clearHotConfigCacheForTest()
     resetPromptCacheForTest()
     const resolved = await resolveAdDetectionPrompt()
-    const promptCall = captured.find(item => item.url.includes('ad-detection-prompt'))
+    const promptCall = captured.find(item => item.url.includes('analysis-prompt'))
     assert.ok(promptCall, '应请求远程提示词')
     assert.equal(promptCall.options.cache, 'no-store', '提示词请求缺少 cache:no-store')
     assert.equal(resolved.source, 'remote')

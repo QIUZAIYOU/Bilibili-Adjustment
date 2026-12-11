@@ -15,6 +15,49 @@ import type { UpOwnerInfo } from './up-avatar-pure'
 import { SIDENAV_KEYS, SIDENAV_KEY_SELECTORS, SIDENAV_MIRROR_SELECTOR, planSidenavDedupe } from './sidenav-dedupe'
 import type { SidenavButtonKey } from './sidenav-dedupe'
 const logger = new LoggerService('VideoModule')
+/** 侧栏「片段」按钮的展示开关：置 false 即下线入口（片段能力与缓存数据仍保留，见 ad-skip） */
+const SHOW_SKIP_SEGMENT_ENTRY = false
+/** 隐藏入口的长按时长：按住侧栏按钮这么久才打开片段管理（刻意不公开，别写进文档） */
+const SKIP_ENTRY_LONG_PRESS_MS = 2000
+/**
+ * 挂一个长按手势
+ *
+ * 到点触发一次，并吞掉紧随其后的 click —— 否则头像长按后松手会连带打开 UP 主空间。
+ * 指针移出/取消会重置；按下期间屏蔽右键菜单，避免触屏长按先弹系统菜单。
+ */
+const attachLongPress = (element: HTMLElement | null, duration: number, onTrigger: () => void): void => {
+    if (!element) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let swallowClick = false
+    const cancel = (): void => {
+        if (timer) {
+            clearTimeout(timer)
+            timer = null
+        }
+    }
+    addEventListenerToElement(element, 'pointerdown', () => {
+        cancel()
+        timer = setTimeout(() => {
+            timer = null
+            swallowClick = true
+            // 在弹窗外松开时可能没有后续 click，几百毫秒后自动复位，别误吞下一次点击
+            setTimeout(() => { swallowClick = false }, 300)
+            onTrigger()
+        }, duration)
+    })
+    addEventListenerToElement(element, 'pointerup', cancel)
+    addEventListenerToElement(element, 'pointerleave', cancel)
+    addEventListenerToElement(element, 'pointercancel', cancel)
+    addEventListenerToElement(element, 'contextmenu', (event: Event) => {
+        if (timer || swallowClick) event.preventDefault()
+    })
+    addEventListenerToElement(element, 'click', (event: Event) => {
+        if (!swallowClick) return
+        swallowClick = false
+        event.preventDefault()
+        event.stopPropagation()
+    }, { capture: true })
+}
 /** 注入按钮的补全项：模板只描述结构，这些运行时值一律用 DOM API 补（不往 HTML 里拼字符串） */
 interface InjectedButtonOptions {
     /** 追加的类名（空格分隔） */
@@ -431,8 +474,15 @@ export const uiButtonsFeatures = {
             //    侧栏是纵向排列、插入方式又是 prepend（插到最前面），于是**最后插入的反而排在最上面** ——
             //    这样它就是侧栏的第一项（在「片段」按钮上方）。
             if (!existingUpButton) {
-                upButton = insertInjectedButton('upButton', insertTarget, 'prepend', { dataV })
-                addEventListenerToElement(upButton, 'click', () => { this.openUpSpaceByAvatar(upButton) })
+                const upButtonElement = insertInjectedButton('upButton', insertTarget, 'prepend', { dataV })
+                upButton = upButtonElement
+                addEventListenerToElement(upButtonElement, 'click', () => { this.openUpSpaceByAvatar(upButtonElement) })
+                // 隐藏入口：长按头像打开片段管理（侧栏「片段」按钮已下线，这是视频页唯一的入口）
+                attachLongPress(upButtonElement, SKIP_ENTRY_LONG_PRESS_MS, () => {
+                    const current = biliApis.getCurrentVideoID(window.location.href)
+                    if (!current || current === 'error') return
+                    void this.showSkipSegmentManager(current)
+                })
             }
             const avatarButton = (existingUpButton ?? upButton) as HTMLElement | null
             if (avatarButton) {
@@ -453,16 +503,23 @@ export const uiButtonsFeatures = {
                 addEventListenerToElement(locateButton, 'click', () => this.locateButtonClick())
             }
             if (!existingSettingsButton) {
-                videoSettingsOpenButton = insertInjectedButton('videoSettingsOpenButton', floatNav, 'append', {
+                const bangumiSettingsButton = insertInjectedButton('videoSettingsOpenButton', floatNav, 'append', {
                     style: baseStyles.videoSettingsOpenButton,
                     text: '设置'
                 })
-                addEventListenerToElement(videoSettingsOpenButton, 'click', async () => {
+                videoSettingsOpenButton = bangumiSettingsButton
+                addEventListenerToElement(bangumiSettingsButton, 'click', async () => {
                     await this.settingsComponent.openSettings()
+                })
+                // 番剧页没有 UP 主头像按钮，长按「设置」是本页唯一的片段管理入口
+                attachLongPress(bangumiSettingsButton, SKIP_ENTRY_LONG_PRESS_MS, () => {
+                    const epId = biliApis.getCurrentVideoID(window.location.href)
+                    if (!epId || epId === 'error') return
+                    void this.showSkipSegmentManager(epId)
                 })
             }
             // 插入跳过片段管理按钮（番剧页用于配置片头片尾跳过）
-            if (!existingSkipButton) {
+            if (SHOW_SKIP_SEGMENT_ENTRY && !existingSkipButton) {
                 const skipButton = insertInjectedButton('skipSegmentManagerButton', floatNav, 'append', {
                     style: baseStyles.videoSettingsOpenButton,
                     text: '片段'
@@ -500,6 +557,7 @@ export const uiButtonsFeatures = {
      * 宁可这次没有入口，也不要在没字幕的视频上放一个点了没用、还容易让人以为是坏了的按钮。
      */
     async syncSkipSegmentButton (this: UiButtonsContext): Promise<void> {
+        if (!SHOW_SKIP_SEGMENT_ENTRY) return
         const bvid = biliApis.getCurrentVideoID(window.location.href)
         if (!bvid || bvid === 'error') return
         // B 站自己的字幕控件是**最可信**的信号：它只在视频真有字幕（含 AI 字幕）时才出现，

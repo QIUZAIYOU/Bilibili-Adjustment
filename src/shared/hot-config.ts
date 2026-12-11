@@ -84,7 +84,7 @@ export const pickProviderOverrides = (
     }
     return result
 }
-/** 提示词类表格：整体取值（用于 ad-detection-prompt 这类"一整份文本"的表） */
+/** 提示词类表格：整体取值（用于 analysis-prompt 这类"一整份文本"的表） */
 export const readPromptEntry = (entries: Record<string, unknown>): string =>
     typeof entries.prompt === 'string' ? entries.prompt : ''
 /** 热更来源（日志用） */

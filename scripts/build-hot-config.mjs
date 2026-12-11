@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 生成热更资产 dist/hot-config/ad-detection-prompt.js
+ * 生成热更资产 dist/hot-config/analysis-prompt.js
  *
  * 为什么由构建脚本生成：提示词真源在 src/shared/ad-detection-prompt.ts，远程文件必须是**同一份内容**
  * （否则脚本内置兜底版与远端版会漂移）。另外两张覆盖表（selectors / ai-providers）是**人工维护**的，
@@ -29,6 +29,6 @@ const payload = {
 }
 const outDir = path.join(root, 'dist', 'hot-config')
 mkdirSync(outDir, { recursive: true })
-const outFile = path.join(outDir, 'ad-detection-prompt.js')
+const outFile = path.join(outDir, 'analysis-prompt.js')
 writeFileSync(outFile, JSON.stringify(payload, null, 2), 'utf8')
 console.log(`[hot-config] 已生成 ${path.relative(root, outFile)}：v${payload.version} #${hash} ${AD_DETECTION_PROMPT.length} 字`)

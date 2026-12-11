@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bilibili Adjustment — 哔哩哔哩播放页增强脚本</title>
-    <meta name="description" content="Bilibili Adjustment 开源用户脚本：界面主题、网页全屏、播放器定位、进度记忆、评论增强、片段管理等播放页能力，全部按需配置。">
+    <meta name="description" content="Bilibili Adjustment 开源用户脚本：界面主题、网页全屏、播放器定位、进度记忆、评论增强等播放页能力，全部按需配置。">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
     <link rel="stylesheet" href="style.css">
     <script>document.documentElement.classList.add('js')</script>
@@ -23,7 +23,7 @@
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="12" rx="3"/><path d="M2.5 10h19"/><path d="M7 17.5 5.5 21M17 17.5l1.5 3.5" stroke-linecap="round"/></svg>
                 </span>
                 <span class="brand-text">Bilibili Adjustment</span>
-                <span class="brand-version">v3.48.4</span>
+                <span class="brand-version">v3.48.5</span>
             </a>
             <div class="nav-links">
                 <a href="#features">功能</a>
@@ -41,7 +41,7 @@
     <section class="hero">
         <div class="hero-content">
             <h1 class="hero-title"><span class="title-line">播放页增强，</span><span class="title-line title-accent">逐项可配置。</span></h1>
-            <p class="hero-sub">界面主题、播放器模式、画质字幕、评论与片段管理 —— 需要的功能按需开启，改动即时生效。</p>
+            <p class="hero-sub">界面主题、播放器模式、画质字幕、评论增强 —— 需要的功能按需开启，改动即时生效。</p>
             <div class="hero-actions">
                 <a href="https://www.asifadeaway.com/UserScripts/bilibili/bilibili-adjustment.user.js" class="btn btn-primary">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -50,7 +50,7 @@
                 <a href="#features" class="btn btn-ghost">查看功能</a>
             </div>
             <div class="hero-meta mono">
-                <span>v3.48.4</span>
+                <span>v3.48.5</span>
                 <span class="meta-chip">Tampermonkey</span>
                 <span class="meta-chip">Violentmonkey</span>
                 <span class="meta-chip">ScriptCat</span>
@@ -149,21 +149,6 @@
                 </div>
             </div>
 
-            <!-- 主功能：片段跳过：一次配置，长期生效 -->
-            <div class="feature-primary">
-                <div class="feature-primary-text">
-                    <div class="feature-icon-lg"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 4h8M12 4v4M6 8h12a2 2 0 0 1 2 2v2a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5v-2a2 2 0 0 1 2-2z"/></svg></div>
-                    <h3>片段跳过：一次配置，长期生效</h3>
-                    <p>为当前视频维护跳过片段，支持共享缓存与按集编辑。应用规则可自选，既能自动跳过，也能仅做提示；被跳过的区间会直接标在官方进度条上。</p>
-                    <ul class="check-list"><li>精确到秒的片段编辑，支持「起始 + 时长」输入</li><li>共享缓存：同一视频的片段配置可直接复用</li><li>应用规则可自选：自动跳过 / 仅提示</li>
-                        <li>进度条片段染色，跳过区间一目了然（可独立开关）</li></ul>
-                </div>
-                <div class="feature-primary-visual">
-                    <div class="visual-card">
-                        <div class="visual-title">片段跳过</div><div class="visual-row"><span class="visual-provider">片段 1</span><span class="visual-tag mono">00:12 → 00:48</span></div><div class="visual-row"><span class="visual-provider">片段 2</span><span class="visual-tag mono">01:20 → 01:35</span></div><div class="visual-row"><span class="visual-provider">共享缓存</span><span class="visual-status visual-status--ok">已命中</span></div><div class="visual-row"><span class="visual-provider">应用规则</span><span class="visual-status">自动跳过</span></div>
-                    </div>
-                </div>
-            </div>
 
             <!-- 主功能：评论增强：属地、清理与简介嵌入 -->
             <div class="feature-primary">
@@ -217,13 +202,6 @@
                     </div>
                     <h4>评论增强</h4>
                     <p>IP 属地展示、评论标签清理、简介嵌入评论区与时间锚点跳转。</p>
-                </div>
-                <div class="feature-card">
-                    <div class="feature-card-icon">
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 4h8M12 4v4M6 8h12a2 2 0 0 1 2 2v2a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5v-2a2 2 0 0 1 2-2z"/></svg>
-                    </div>
-                    <h4>片段跳过</h4>
-                    <p>按视频维护跳过片段，支持共享缓存与按集编辑，应用规则可自选。</p>
                 </div>
                 <div class="feature-card">
                     <div class="feature-card-icon">
@@ -291,10 +269,17 @@
             </div>
             <div class="changelog-list">
                 <div class="changelog-item">
+                    <span class="cl-version mono">v3.48.5</span>
+                    <div class="cl-body">
+                        <span class="cl-date mono">2026-12-11</span>
+                        <p>调整热更资源路径，修复设置弹窗关闭后状态未复位</p>
+                    </div>
+                </div>
+                <div class="changelog-item">
                     <span class="cl-version mono">v3.48.4</span>
                     <div class="cl-body">
                         <span class="cl-date mono">2026-12-08</span>
-                        <p>修复片段编辑弹窗中删除片段不生效，账号同步不再重复触发冲突，广告识别缓存保留过期时间，首页历史裁剪改为攒批执行</p>
+                        <p>修复弹窗内删除操作不生效，账号同步不再重复冲突，首页历史裁剪改为攒批执行</p>
                     </div>
                 </div>
                 <div class="changelog-item">
@@ -308,7 +293,7 @@
                     <span class="cl-version mono">v3.48.2</span>
                     <div class="cl-body">
                         <span class="cl-date mono">2026-12-06</span>
-                        <p>修复加载或续播落在广告段内不跳转，广告识别失败不再误判并自动重试</p>
+                        <p>修复视频加载与续播的定位问题，识别失败不再误判并支持自动重试</p>
                     </div>
                 </div>
                 <div class="changelog-item">
@@ -465,12 +450,6 @@
                         <p>弹窗按分辨率等比缩放，4K 下不再偏窄；点击版本号改为展开更新卡片，不再叠窗</p>
                     </div>
                 </div>
-                <div class="changelog-item">
-                    <span class="cl-version mono">v3.43.2</span>
-                    <div class="cl-body">
-                        <span class="cl-date mono">2026-11-01</span>
-                        <p>侧栏「片段」按钮只在当前视频有字幕时出现，换集后自动核对</p>
-                    </div></div>
                 <div class="changelog-item">
                     <span class="cl-version mono">v3.43.1</span>
                     <div class="cl-body">

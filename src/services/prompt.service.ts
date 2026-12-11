@@ -15,7 +15,7 @@ import { parsePromptPayload, parseCachedPrompt, describePromptSource } from '@/s
 import type { PromptSource, RemotePromptPayload } from '@/shared/remote-prompt'
 const logger = new LoggerService('PromptService', { notify: false })
 /** 远程提示词文件（与 meta.js 同级的热更目录；扩展名 .js 以命中服务器的 CORS 规则） */
-export const REMOTE_PROMPT_URL = 'https://www.asifadeaway.com/UserScripts/bilibili/hot-config/ad-detection-prompt.js'
+export const REMOTE_PROMPT_URL = 'https://www.asifadeaway.com/UserScripts/bilibili/hot-config/analysis-prompt.js'
 /** 拉取超时：识别本身要几十秒，这里只等 3s，拉不到就用兜底，不拖慢识别 */
 const FETCH_TIMEOUT_MS = 3000
 const CACHE_KEY = 'adj-ad-prompt-v1'

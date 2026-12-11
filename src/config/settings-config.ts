@@ -47,6 +47,17 @@ export interface SettingItemSchema {
     validateButtonText?: string
     refreshButtonText?: string
 }
+/**
+ * 「跳过片段 / AI 识别」两组的界面开关
+ *
+ * 这两组默认不在设置里出现。在设置弹窗标题上连点 7 次（见 settings-dialog.ts）才会展开，
+ * 仅本页面会话有效、不落盘，刷新页面即恢复隐藏；取值与联动不受影响，ConfigService 照旧解析已保存的值。
+ */
+let hiddenSkipUiRevealed = false
+export const revealHiddenSkipUi = (): void => { hiddenSkipUiRevealed = true }
+export const isHiddenSkipUiRevealed = (): boolean => hiddenSkipUiRevealed
+/** 设置弹窗关闭时复位：下次打开必须重新点标题 7 次才展开（开关不落盘，复位也不留痕迹） */
+export const resetHiddenSkipUi = (): void => { hiddenSkipUiRevealed = false }
 export const videoSettingsConfig: SettingItemSchema[] = [
     {
         id: 'account_section',
@@ -412,6 +423,8 @@ export const videoSettingsConfig: SettingItemSchema[] = [
         type: 'section',
         label: '跳过片段',
         category: 'ai',
+        // 界面默认不展示该能力：配置项与运行时行为保留，整块（含标题与全部子项）不渲染
+        visible: () => isHiddenSkipUiRevealed(),
         items: [
             {
                 id: 'progress_segment_tint',
@@ -434,8 +447,8 @@ export const videoSettingsConfig: SettingItemSchema[] = [
         type: 'section',
         label: 'AI 识别',
         category: 'ai',
-        // 「跳过片段」关闭时整块隐藏（含标题），而不是只隐藏里面的开关
-        visible: configs => Boolean(configs.auto_skip),
+        // 随「跳过片段」一并从界面隐藏：整块不渲染，取值与联动逻辑不变
+        visible: () => isHiddenSkipUiRevealed(),
         items: [
             {
                 id: 'ai_auto_identify',
