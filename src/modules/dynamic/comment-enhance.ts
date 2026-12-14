@@ -10,6 +10,7 @@ const shadowDOMHelper = new ShadowDOMHelper()
 interface CommentEnhanceContext {
     userConfigs: Record<string, unknown>
     _cleanup: Array<() => void>
+    _commentContentWatched?: WeakSet<Element>
     doSomethingToCommentElements: (buttonElement: Element) => Promise<void>
 }
 export const commentEnhanceFeatures = {
@@ -41,12 +42,23 @@ export const commentEnhanceFeatures = {
             if (!contents) return
             // 已链接化过则跳过：多轮处理叠加会产生嵌套链接
             if (contents.querySelector('bilibili-adjustment-element')) return
-            contents.innerHTML = formatVideoCommentContents(contents)
+            const nextHtml = formatVideoCommentContents(contents)
+            // 没有可链接化内容时不要写回：否则内容观察器会自激（写 → 变更 → 再写）
+            if (nextHtml === contents.innerHTML) return
+            contents.innerHTML = nextHtml
+        }
+        // 展开「查看更多回复」时 B 站复用渲染器、只重渲染 #contents，锚点会被抹掉；原地重渲染收不到插入回调
+        const watched = this._commentContentWatched || (this._commentContentWatched = new WeakSet())
+        const watchCommentContent = (host: Element) => {
+            if (watched.has(host)) return
+            watched.add(host)
+            this._cleanup.push(shadowDOMHelper.observeContentChanges(host, () => formatCommentContents(host)))
         }
         this._cleanup.push(shadowDOMHelper.observeInsertion(shadowDomSelectors.commentRenderder, renderder => {
             // 自定义元素上挂的 data 由 B 站注入，这里按需收窄
             const data = (renderder as Element & { data?: { reply_control?: { location?: string }}}).data
             formatCommentContents(renderder)
+            watchCommentContent(renderder)
             if (this.userConfigs.show_comment_location){
                 showLocation(renderder, data?.reply_control?.location ?? 'IP属地：未知')
             }
@@ -57,6 +69,7 @@ export const commentEnhanceFeatures = {
         this._cleanup.push(shadowDOMHelper.observeInsertion(shadowDomSelectors.commentReplyRenderder, renderder => {
             const data = (renderder as Element & { data?: { reply_control?: { location?: string }}}).data
             formatCommentContents(renderder)
+            watchCommentContent(renderder)
             if (this.userConfigs.show_comment_location){
                 showLocation(renderder, data?.reply_control?.location ?? 'IP属地：未知')
             }

@@ -180,3 +180,32 @@ test('根自身 shadow 树优先于其后代的 shadow 树，且不会重复命�
     shadow.append(child.host)
     assert.deepEqual(traverseAll(host, '.target'), [selfNode, childNode])
 })
+test('observeContentChanges 能收到宿主 shadow 内内容被原地重渲染（展开楼中楼回归）', async () => {
+    document.body.innerHTML = ''
+    // 现实结构：reply-renderer(host) > shadow > div#contents
+    const host = document.createElement('bili-comment-reply-renderer')
+    const shadow = host.attachShadow({ mode: 'open' })
+    const contents = document.createElement('div')
+    contents.id = 'contents'
+    contents.textContent = 'https://github.com/setube/github-chinese'
+    shadow.append(contents)
+    document.body.append(host)
+    const hits: number[] = []
+    const stop = helper.observeContentChanges(host, () => { hits.push(Date.now()) })
+    // 展开更多回复：元素不换，只把 #contents 重写一遍
+    contents.innerHTML = '<span>https://github.com/setube/github-chinese</span>'
+    await waitFor(() => hits.length > 0)
+    // 重渲染顺带新建的嵌套 shadow root 里的变化也要收到
+    const nested = document.createElement('div')
+    const nestedShadow = nested.attachShadow({ mode: 'open' })
+    contents.append(nested)
+    await new Promise<void>(resolve => setTimeout(resolve, 150))
+    const before = hits.length
+    nestedShadow.append(createSpan('x', 'nested'))
+    await waitFor(() => hits.length > before)
+    stop()
+    const afterStop = hits.length
+    contents.innerHTML = '<span>after-stop</span>'
+    await new Promise<void>(resolve => setTimeout(resolve, 200))
+    assert.equal(hits.length, afterStop)
+})

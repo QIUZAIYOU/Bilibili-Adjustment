@@ -248,4 +248,60 @@ export class ShadowDOMHelper {
         assertValidSelector(selector)
         return observeInsertionInternal(selector, callback, root)
     }
+    /**
+     * 监听元素内容（含其 shadow 树）的变更，合并窗口内只回调一次
+     *
+     * 与 `observeInsertion` 互补：那个只看「有没有匹配的**元素**被插入」。
+     * 评论区「展开更多回复」时 B 站复用同一个渲染器元素，只把宿主 shadow 里的 `#contents`
+     * 重新渲染一遍，已注入的链接会被一起抹掉 —— 这种原地重渲染收不到插入回调
+     *（2026-11-21 用户反馈）。
+     * @param element - 监听根节点（渲染器元素即可，内部 shadow 树会被递归观察）
+     * @param callback - 合并窗口结束后的回调（不传参，调用方自己决定重扫什么）
+     * @returns 停止监听的函数（可重复调用）
+     */
+    observeContentChanges (element: QueryRoot, callback: () => void): () => void {
+        if (typeof callback !== 'function') {
+            throw new TypeError('callback must be a function')
+        }
+        if (!isValidQueryRoot(element)) {
+            throw new TypeError(`Invalid root: ${String(element)}`)
+        }
+        const observedRoots = new WeakSet<object>()
+        let timer: ReturnType<typeof setTimeout> | null = null
+        let cancelled = false
+        const observeRoot = (target: QueryRoot): void => {
+            if (observedRoots.has(target)) return
+            observedRoots.add(target)
+            observer.observe(target as Node, { childList: true, subtree: true })
+            if (target instanceof Element && target.shadowRoot) observeRoot(target.shadowRoot)
+            for (const shadowRoot of collectShadowRoots(target)) observeRoot(shadowRoot)
+        }
+        const observer = new MutationObserver((mutations: MutationRecord[]) => {
+            // 重渲染可能同时带出新的嵌套 ShadowRoot：补观察，否则它内部的变化收不到
+            for (const mutation of mutations) {
+                if (mutation.type !== 'childList') continue
+                for (const node of mutation.addedNodes) {
+                    if (node.nodeType !== Node.ELEMENT_NODE) continue
+                    const added = node as Element
+                    if (added.shadowRoot) observeRoot(added.shadowRoot)
+                    for (const shadowRoot of collectShadowRoots(added)) observeRoot(shadowRoot)
+                }
+            }
+            if (timer || cancelled) return
+            timer = setTimeout(() => {
+                timer = null
+                if (!cancelled) callback()
+            }, MUTATION_DELAY_MS)
+        })
+        observeRoot(element)
+        return () => {
+            if (cancelled) return
+            cancelled = true
+            if (timer) {
+                clearTimeout(timer)
+                timer = null
+            }
+            observer.disconnect()
+        }
+    }
 }

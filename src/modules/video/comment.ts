@@ -21,6 +21,7 @@ interface CommentContext {
     userConfigs: Record<string, unknown>
     _cleanup: Array<() => void>
     _commentObservationCleanups?: Array<() => void>
+    _commentContentWatched?: WeakSet<Element>
     videoDescriptionObserver?: MutationObserver | null
     _descriptionSurvivalObserver?: MutationObserver | null
     _descriptionSurvivalRoot?: Element | null
@@ -33,6 +34,7 @@ interface CommentContext {
     activeDescriptionTimeSeek: () => Promise<void>
     activeTimeSeek: (host: Element, video: HTMLVideoElement | null) => Promise<void>
     formatCommentContents: (host: Element) => void
+    watchCommentContent: (host: Element) => void
     showLocation: (host: Element, location?: string | null) => void
     removeCommentTagElements: (host: Element) => void
     _observeVideoDescriptionDuplicates: (targetNode: Element) => void
@@ -79,7 +81,22 @@ export const commentFeatures = {
         if (!contents) return
         // 已链接化过则跳过，防止多轮处理叠加产生嵌套链接
         if (contents.querySelector('bilibili-adjustment-element')) return
-        contents.innerHTML = formatVideoCommentContents(contents)
+        const nextHtml = formatVideoCommentContents(contents)
+        // 没命中可链接化内容时 innerHTML 不变：写回会触发内容观察器自激（写 → 变更 → 再写）
+        if (nextHtml === contents.innerHTML) return
+        contents.innerHTML = nextHtml
+    },
+    /**
+     * 评论内容被原地重渲染后补做链接化（点「查看更多回复」时 B 站复用渲染器、只换内容）
+     *
+     * 与 `doSomethingToCommentElements` 的插入监听互补：那条只看渲染器元素是否新插入，
+     * 这条路看已处理过的渲染器里 `#contents` 是否被重写 —— 重写后注入的锚点会被一起抹掉。
+     */
+    watchCommentContent (this: CommentContext, host: Element): void {
+        if (this._commentContentWatched?.has(host)) return
+        this._commentContentWatched?.add(host)
+        const stop = shadowDOMHelper.observeContentChanges(host, () => this.formatCommentContents(host))
+        this._commentObservationCleanups?.push(stop)
     },
     // 绑定简介区替换内容中的时间锚点点击跳转（替换简介区后调用）
     async activeDescriptionTimeSeek (this: CommentContext): Promise<void> {
@@ -102,12 +119,15 @@ export const commentFeatures = {
         // 避免多套观察器叠加导致同一评论元素被重复处理（重复链接化会产生嵌套链接）
         this._commentObservationCleanups?.forEach(cleanup => cleanup())
         this._commentObservationCleanups = []
+        // 每轮重建都要重新挂内容监听：复用的渲染器元素需要重新登记
+        this._commentContentWatched = new WeakSet()
         const track = (cleanup: () => void): number => this._commentObservationCleanups!.push(cleanup)
         this._cleanup.push(() => this._commentObservationCleanups?.forEach(cleanup => cleanup()))
         track(shadowDOMHelper.observeInsertion(shadowDomSelectors.commentRenderderContainer, root => {
             if (root){
                 track(shadowDOMHelper.observeInsertion(shadowDomSelectors.commentRenderder, renderder => {
                     this.formatCommentContents(renderder)
+                    this.watchCommentContent(renderder)
                     this.activeTimeSeek(renderder, video)
                     if (this.userConfigs.show_comment_location){
                         this.showLocation(renderder, (renderder as Element & { data?: { reply_control?: { location?: string }}}).data?.reply_control?.location ?? 'IP属地：未知')
@@ -118,6 +138,7 @@ export const commentFeatures = {
                 }, root))
                 track(shadowDOMHelper.observeInsertion(shadowDomSelectors.commentReplyRenderder, renderder => {
                     this.formatCommentContents(renderder)
+                    this.watchCommentContent(renderder)
                     this.activeTimeSeek(renderder, video)
                     if (this.userConfigs.show_comment_location){
                         this.showLocation(renderder, (renderder as Element & { data?: { reply_control?: { location?: string }}}).data?.reply_control?.location ?? 'IP属地：未知')
