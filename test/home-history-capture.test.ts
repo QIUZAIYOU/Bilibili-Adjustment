@@ -18,10 +18,23 @@ const installUiGlobals = (): void => {
     const target = globalThis as unknown as Record<string, unknown>
     const source = dom.window as unknown as Record<string, unknown>
     for (const name of [
-        'document', 'Element', 'Document', 'DocumentFragment', 'Node', 'MutationObserver',
-        'HTMLElement', 'HTMLAnchorElement', 'HTMLButtonElement', 'HTMLImageElement',
-        'Event', 'CustomEvent', 'location', 'Image', 'requestAnimationFrame',
-        'cancelAnimationFrame', 'getComputedStyle'
+        'document',
+        'Element',
+        'Document',
+        'DocumentFragment',
+        'Node',
+        'MutationObserver',
+        'HTMLElement',
+        'HTMLAnchorElement',
+        'HTMLButtonElement',
+        'HTMLImageElement',
+        'Event',
+        'CustomEvent',
+        'location',
+        'Image',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'getComputedStyle'
     ]) target[name] = source[name]
     target.window = dom.window
 }
@@ -68,8 +81,17 @@ test('采集：广告占位不再少记，非广告卡按页面顺序重排并�
     const cards = captureRecommendCards()
     assert.equal(cards.length, MAX_RECOMMEND_CARDS)
     assert.deepEqual(cards.map(c => c.title), [
-        '标题0', '标题2', '标题3', '标题4', '标题5', '标题6',
-        '标题7', '标题8', '标题9', '标题10', '标题11'
+        '标题0',
+        '标题2',
+        '标题3',
+        '标题4',
+        '标题5',
+        '标题6',
+        '标题7',
+        '标题8',
+        '标题9',
+        '标题10',
+        '标题11'
     ])
     assert.deepEqual(cards.map(c => c.order), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     resetCards()
@@ -96,9 +118,9 @@ test('批次 ID：同一毫秒内递增，不与已有批次撞 key', () => {
 test('清空历史：只按记录值筛首页历史键，不误删 UP 黑名单旧数据', async () => {
     const removed: string[] = []
     storageService.getAllRaw = (async () => [
-        { key: `${VIDEO_A}::1`, value: { title: '历史', order: 0, sessionTimestamp: 1 } },
-        { key: 'blocked-up:123', value: { uid: '123', name: 'UP', ts: 1 } },
-        { key: 'unrelated', value: { foo: 1 } }
+        { key: `${VIDEO_A}::1`, value: { title: '历史', order: 0, sessionTimestamp: 1 }},
+        { key: 'blocked-up:123', value: { uid: '123', name: 'UP', ts: 1 }},
+        { key: 'unrelated', value: { foo: 1 }}
     ]) as typeof storageService.getAllRaw
     storageService.batchRemove = (async (_db: string, keys: string[]) => {
         removed.push(...keys)
@@ -119,8 +141,8 @@ test('有序签名：仅顺序变化也算新批次（B站换一换常只重排�
     assert.equal(cardOrderSignature(first), cardOrderSignature([...first]))
 })
 test('isHomeHistoryRecord：兼容仅有 order 的旧记录，拒绝非历史值', () => {
-    assert.ok(isHomeHistoryRecord({ key: 'k', value: { title: 'x', order: 0 } }))
-    assert.ok(!isHomeHistoryRecord({ key: 'k', value: { uid: '1', name: 'x', ts: 2 } }))
+    assert.ok(isHomeHistoryRecord({ key: 'k', value: { title: 'x', order: 0 }}))
+    assert.ok(!isHomeHistoryRecord({ key: 'k', value: { uid: '1', name: 'x', ts: 2 }}))
     assert.ok(!isHomeHistoryRecord({ key: 'k', value: null }))
 })
 test('竞态回归：DOM 在请求中途换成新批次，写入的仍是点击时采到的旧快照', async () => {
