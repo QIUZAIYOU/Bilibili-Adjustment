@@ -49,7 +49,8 @@ test('commitCache：版本递增、保留锁定、写本地与远程', async () 
     const prev = { segments: [{ start: 1, end: 2 }], version: 2, locked: true, verified_by: [1]}
     const r = await commitCache(e, 'BV4', prev, [{ start: 5, end: 6 }])
     assert.equal(r.cached.version, 3)
-    assert.equal(r.cached.locked, true)
+    // v3.48.4 起 locked 统一按服务端的 0/1 数值写回，不再用布尔
+    assert.equal(r.cached.locked, 1)
     assert.deepEqual(r.cached.segments, [{ start: 5, end: 6 }])
     assert.deepEqual(r.cached.verified_by, [1, 7])
     assert.equal(map.get('BV4').version, 3)

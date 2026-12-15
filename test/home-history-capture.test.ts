@@ -84,9 +84,14 @@ test('卡片集合比对：tracking 参数不算换卡，视频变了才算', ()
     assert.ok(isSameCardSet(before, new Set()))
 })
 test('批次 ID：同一毫秒内递增，不与已有批次撞 key', () => {
-    Date.now = () => 9_999_999_999_999
-    assert.equal(nextBatchId(), 9_999_999_999_999)
-    assert.equal(nextBatchId(), 10_000_000_000_000)
+    // 伪造时钟只在本次用例内有效，别把常量时间泄漏给后面的批次用例
+    try {
+        Date.now = () => 9_999_999_999_999
+        assert.equal(nextBatchId(), 9_999_999_999_999)
+        assert.equal(nextBatchId(), 10_000_000_000_000)
+    } finally {
+        Date.now = orig.now
+    }
 })
 test('清空历史：只按记录值筛首页历史键，不误删 UP 黑名单旧数据', async () => {
     const removed: string[] = []
@@ -190,16 +195,26 @@ test('面板刷新串行化：后一次刷新在前一次完成后才执行', as
             events.push(`end${n}`)
         }
     }
-    const first = homeHistoryFeatures.refreshHistoryPanel.call(ctx as never)
-    const second = homeHistoryFeatures.refreshHistoryPanel.call(ctx as never)
-    await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(events, ['start1'])
-    releaseFirst?.()
-    await first
-    await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(events, ['start1', 'end1', 'start2'])
-    releaseFirst?.()
-    await second
-    assert.deepEqual(events, ['start1', 'end1', 'start2', 'end2'])
-    ctx._disposed = true
+    // 第二次调用复用同一条链（合并末次），它要等补跑那轮也完成才 resolve
+    let secondSettled = false
+    try {
+        const first = homeHistoryFeatures.refreshHistoryPanel.call(ctx as never)
+        const second = homeHistoryFeatures.refreshHistoryPanel.call(ctx as never)
+        void second.then(() => { secondSettled = true })
+        await new Promise(resolve => setImmediate(resolve))
+        assert.deepEqual(events, ['start1'])
+        // 放行第一轮后，链自己补跑一次（合并末次），并不会立刻 resolve first
+        releaseFirst?.()
+        await new Promise(resolve => setImmediate(resolve))
+        assert.deepEqual(events, ['start1', 'end1', 'start2'])
+        assert.equal(secondSettled, false)
+        releaseFirst?.()
+        await Promise.all([first, second])
+        assert.equal(secondSettled, true)
+        assert.deepEqual(events, ['start1', 'end1', 'start2', 'end2'])
+    } finally {
+        // 断言失败时也要把还挂着的 generator 放掉，否则整个 npm test 会被吊住
+        releaseFirst?.()
+        ctx._disposed = true
+    }
 })
