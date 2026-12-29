@@ -1,5 +1,7 @@
 name: Dependabot Auto-Merge
 
+# GitHub 自 2026-12-02 起默认阻止公共仓库使用 pull_request_target。
+# 本仓库已配置 Actions 策略，仅对本工作流文件放行该事件；删除该策略会导致本工作流 startup_failure。
 on:
   pull_request_target
 
